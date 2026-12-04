@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter/scheduler.dart';
@@ -238,49 +239,135 @@ class _NoxoViewState extends State<NoxoView> with SingleTickerProviderStateMixin
 /// Height of the strip above the "Aujourd'hui" panel where Noxo sits.
 const kPanelPerchHeight = 118.0;
 
-/// Noxo sitting calmly on top of the "Aujourd'hui" panel: he breathes and
-/// blinks, at a slow pace.
-class PanelNoxo extends StatefulWidget {
-  const PanelNoxo({super.key});
+/// The "Aujourd'hui" panel opening: it unrolls upward while Noxo flies from
+/// where he was ([start], his feet in this window, logical px) to the top of
+/// it, then sits there, breathing and blinking at a slow pace.
+class PanelWithNoxo extends StatefulWidget {
+  const PanelWithNoxo({super.key, required this.start, required this.panel});
+
+  final Offset start;
+  final Widget panel;
 
   @override
-  State<PanelNoxo> createState() => _PanelNoxoState();
+  State<PanelWithNoxo> createState() => _PanelWithNoxoState();
 }
 
-class _PanelNoxoState extends State<PanelNoxo> {
+class _PanelWithNoxoState extends State<PanelWithNoxo> with SingleTickerProviderStateMixin {
+  static const _flight = Duration(milliseconds: 850);
+
   final _pose = NoxoPose();
-  final _clock = Stopwatch()..start();
-  late final Timer _timer;
+  final _clock = Stopwatch();
+  late final AnimationController _open;
+  Timer? _idle;
 
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(const Duration(milliseconds: 80), (_) {
-      final t = _clock.elapsedMilliseconds / 1000;
+    _open = AnimationController(vsync: this, duration: _flight)
+      ..addListener(() => setState(_fly));
+    // Lets the window take its new size before the flight starts.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _clock.start();
+      _open.forward().whenComplete(_sit);
+    });
+    _fly();
+  }
+
+  /// Flapping toward the perch, wings folding at the landing.
+  void _fly() {
+    final t = _open.value;
+    final k = Curves.easeInOut.transform(t);
+    final landing = ((t - 0.85) / 0.15).clamp(0.0, 1.0);
+    final time = _clock.elapsedMilliseconds / 1000;
+    _pose
+      ..time = time
+      ..eyeOpen = 1
+      ..look = Offset(0, -0.6 * (1 - landing) + 0.5 * landing)
+      ..wingSpread = 0.9 * (1 - landing)
+      ..wingFlap = math.sin(time * 22) * 0.55 * (1 - landing)
+      ..feetTucked = landing < 0.5
+      ..changed();
+    _lean = math.sin(k * math.pi);
+  }
+
+  /// 0 → 1 → 0 along the flight: how much he leans into it.
+  double _lean = 0;
+
+  void _sit() {
+    if (!mounted) return;
+    _idle = Timer.periodic(const Duration(milliseconds: 80), (_) {
+      final time = _clock.elapsedMilliseconds / 1000;
       _pose
-        ..time = t
+        ..time = time
+        ..wingSpread = 0
+        ..wingFlap = 0
+        ..feetTucked = false
+        ..tilt = 0
         // A short blink every 4 seconds.
-        ..eyeOpen = t % 4 > 3.85 ? 0.05 : 1
+        ..eyeOpen = time % 4 > 3.85 ? 0.05 : 1
         // He looks down at the panel.
         ..look = const Offset(0, 0.5)
         ..changed();
     });
   }
 
+  /// Noxo's feet along the flight: a gentle arc from [start] to the perch.
+  Offset _feet(Size size) {
+    final k = Curves.easeInOut.transform(_open.value);
+    final end = Offset(size.width / 2, kPanelPerchHeight);
+    final at = Offset.lerp(widget.start, end, k)!;
+    return at + Offset(0, -30 * math.sin(k * math.pi));
+  }
+
   @override
   void dispose() {
-    _timer.cancel();
+    _idle?.cancel();
+    _open.dispose();
     _pose.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, box) => CustomPaint(
-        size: box.biggest,
-        painter: OwlPainter(pose: _pose, feet: Offset(box.maxWidth / 2, box.maxHeight)),
-      ),
-    );
+    final t = _open.value;
+    // The panel unrolls just behind him, and is all there when he lands.
+    final reveal = Curves.easeOut.transform((t / 0.9).clamp(0.0, 1.0));
+    return LayoutBuilder(builder: (context, box) {
+      final size = box.biggest;
+      // Leans a little sideways when he comes from aside.
+      if (_open.isAnimating) {
+        _pose.tilt = (size.width / 2 - widget.start.dx).sign * 0.15 * _lean;
+      }
+      return Stack(
+        children: [
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: Opacity(
+              opacity: (t * 3).clamp(0.0, 1.0),
+              child: ClipRect(
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  heightFactor: reveal,
+                  child: SizedBox(
+                    height: math.max(0, size.height - kPanelPerchHeight),
+                    child: widget.panel,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned.fill(
+            child: IgnorePointer(
+              child: CustomPaint(
+                painter: OwlPainter(pose: _pose, feet: _feet(size), windowSize: size),
+              ),
+            ),
+          ),
+        ],
+      );
+    });
   }
 }

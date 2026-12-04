@@ -101,6 +101,9 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
 
   // "Aujourd'hui" panel.
   bool _panelOpen = false;
+
+  /// Where Noxo's feet were in the panel window when it opened (logical px).
+  Offset _panelStart = Offset.zero;
   Timer? _outsideClick;
   TodayData? _today;
   bool _todayLoading = false;
@@ -275,9 +278,10 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
 
   void _openPanel() {
     if (_panelOpen) return;
-    // Noxo stays in sight, sitting on top of the panel.
-    widget.desktop.enterPanel(
+    // Noxo stays in sight: he flies from where he is to the top of the panel.
+    final origin = widget.desktop.enterPanel(
         widget.brain.pos, Size(kPanelSize.width, kPanelSize.height + kPanelPerchHeight));
+    _panelStart = (widget.brain.pos - origin) / widget.desktop.scale();
     setState(() => _panelOpen = true);
     _watchOutsideClick();
     unawaited(_markBriefRead());
@@ -530,28 +534,19 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
       home: Scaffold(
         backgroundColor: Colors.transparent,
         body: _panelOpen
-            ? Column(
-                children: [
-                  const SizedBox(height: kPanelPerchHeight, child: PanelNoxo()),
-                  Expanded(
-                    // Unfolds from under Noxo's feet.
-                    child: PopIn(
-                      alignment: Alignment.topCenter,
-                      duration: const Duration(milliseconds: 260),
-                      child: TodayPanel(
-                        now: DateTime.now(),
-                        data: _today,
-                        brief: _todayBrief,
-                        status: _todayStatus,
-                        configured: _haConfigured,
-                        haUrl: _haUrl,
-                        onRefresh: _refreshToday,
-                        onClose: _closePanel,
-                        onSaveSettings: _saveHaSettings,
-                      ),
-                    ),
-                  ),
-                ],
+            ? PanelWithNoxo(
+                start: _panelStart,
+                panel: TodayPanel(
+                  now: DateTime.now(),
+                  data: _today,
+                  brief: _todayBrief,
+                  status: _todayStatus,
+                  configured: _haConfigured,
+                  haUrl: _haUrl,
+                  onRefresh: _refreshToday,
+                  onClose: _closePanel,
+                  onSaveSettings: _saveHaSettings,
+                ),
               )
             : NoxoView(
                 brain: widget.brain,
