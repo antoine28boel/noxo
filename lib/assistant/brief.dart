@@ -34,7 +34,9 @@ const _wet = {'rainy', 'pouring', 'lightning-rainy', 'hail', 'snowy-rainy'};
 
 /// The brief Noxo writes by himself, without any AI: works offline. A short
 /// word on what matters; the details are in the panel's sections.
-String offlineBrief(TodayData data, DateTime now) {
+///
+/// [reminders]: the texts of today's project reminders.
+String offlineBrief(TodayData data, DateTime now, {List<String> reminders = const []}) {
   final words = <String>['${_greeting(now)} !'];
 
   final timed = [for (final e in data.events) if (!e.allDay && e.end.isAfter(now)) e];
@@ -61,11 +63,17 @@ String offlineBrief(TodayData data, DateTime now) {
 
   final n = data.tasks.length;
   if (n > 0) words.add(n == 1 ? 'Une tâche t\'attend.' : '$n tâches t\'attendent.');
+  final r = reminders.length;
+  if (r > 0) {
+    words.add(r == 1
+        ? 'Un rappel de projet aujourd\'hui : ${reminders.first}.'
+        : '$r rappels de projets aujourd\'hui.');
+  }
   return words.join(' ');
 }
 
 /// What Home Assistant's AI is asked to write, with the day's data.
-String briefInstructions(TodayData data, DateTime now) {
+String briefInstructions(TodayData data, DateTime now, {List<String> reminders = const []}) {
   final facts = <String>[
     'Date : ${frenchDate(now)}, il est ${hhmm(now)}.',
     if (data.weather != null) 'Météo : ${weatherLabel(data.weather!)}.',
@@ -75,12 +83,13 @@ String briefInstructions(TodayData data, DateTime now) {
           '${e.calendar.isEmpty ? '' : ' (${e.calendar})'}.',
     if (data.tasks.isEmpty) 'Tâches : aucune.',
     for (final t in data.tasks) 'Tâche à faire : $t.',
+    for (final r in reminders) 'Rappel de projet aujourd\'hui : $r.',
   ];
   return 'Tu es Noxo, un petit hibou assistant, bienveillant et un peu malicieux. '
       'Rédige en français, en tutoyant, le mot de début de journée de ton '
       'humain : 1 à 3 phrases courtes, sans liste ni titre ni emoji, '
       'en commençant par une salutation adaptée à l\'heure. L\'agenda, la '
-      'météo et les tâches sont déjà affichés en détail juste en dessous : '
+      'météo, les tâches et les rappels sont déjà affichés en détail juste en dessous : '
       'ne les énumère pas, ne redonne pas la date, dis seulement ce qui mérite '
       'l\'attention ou un conseil. N\'invente rien au-delà de ces données :\n'
       '${facts.join('\n')}';

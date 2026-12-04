@@ -42,6 +42,33 @@ l'horloge (clic gauche ou droit) :
 - Ne jamais voler le focus clavier ; les clics passent à travers lui,
   sauf sur son corps.
 
+## Projets
+
+Menu de l'icône → **Projets** (ou bouton « Projets » du panneau
+Aujourd'hui). Une ligne suffit pour noter une idée et la ranger :
+
+```
+#noxo idée : chasse au curseur @lundi
+#maison_neuve tâche : demander le devis @25/12 14h
+question : quel modèle local ?        (sans #projet → boîte de réception)
+#nouveau_projet                        (crée seulement le projet)
+```
+
+- `#projet` : créé s'il n'existe pas (majuscules et accents ignorés, `_` pour
+  les espaces).
+- Préfixe : `idée`, `tâche`, `question`, `ressource` (ou `lien`).
+- Rappel `@…` : `aujourd'hui`, `demain`, `après-demain`, un jour de la
+  semaine, `25/12`, `+3j`, `+2s`, `+1m`, `14h`, `lundi 14h` (9 h par défaut).
+- À l'heure du rappel, Noxo apporte une enveloppe ; le panneau s'ouvre alors
+  sur les projets (Fait / Demain / Oublier). Les rappels du jour figurent
+  aussi dans le brief et le panneau Aujourd'hui.
+- Une idée ou question sans rappel, non touchée depuis 14 jours, revient
+  dans « À revoir ».
+- Statut de chaque projet : en cours, à venir, en pause, terminé.
+- Tout est stocké sur le PC, sans Home Assistant ; chaque élément a un
+  identifiant et une date de modification, prêt pour la synchro avec un
+  futur serveur Noxo.
+
 | | Sage | Espiègle |
 |---|---|---|
 | Change de place | toutes les 45 s à 2 min | toutes les 8 à 25 s |
@@ -59,3 +86,5 @@ flutter run -d windows
 - `lib/noxo/owl_painter.dart` : dessin de Noxo (style A).
 - `lib/win/win_desktop.dart` : accès aux fenêtres Windows (Win32).
 - `lib/main.dart` : fenêtre transparente, icône de notification, réglages.
+- `lib/projects/` : projets, idées, saisie rapide, rappels (`projects.dart`
+  en Dart pur, testé) et leur panneau.

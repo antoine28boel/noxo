@@ -16,6 +16,8 @@ import 'assistant/today_panel.dart';
 import 'noxo/brain.dart';
 import 'noxo/feather.dart';
 import 'noxo/noxo_view.dart';
+import 'projects/projects.dart';
+import 'projects/projects_panel.dart';
 import 'update/updater.dart';
 import 'win/win_desktop.dart';
 
@@ -106,6 +108,59 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
   String? _todayError;
   Timer? _todayTimer;
 
+  // Projects: which view the panel shows, and the book of projects.
+  bool _projectsView = false;
+  ProjectBook _book = ProjectBook();
+
+  void _loadProjects() {
+    final saved = widget.prefs.getString('projects');
+    if (saved == null) return;
+    try {
+      _book = ProjectBook.fromJson(jsonDecode(saved));
+    } catch (_) {
+      // Unreadable: kept aside rather than overwritten.
+      widget.prefs.setString('projects_unreadable', saved);
+    }
+  }
+
+  Future<void> _saveProjects() async {
+    await widget.prefs.setString('projects', jsonEncode(_book.toJson()));
+    _updateCarrying();
+    await _refreshMenu();
+  }
+
+  /// Today's project reminders, as one line each.
+  List<String> _reminderLines(DateTime now) {
+    final today = DateTime(now.year, now.month, now.day);
+    return [
+      for (final n in [..._book.dueReminders(now), ..._book.laterToday(now)])
+        [
+          if (n.projectId != null) _book.projects[n.projectId]?.name,
+          n.text,
+          if (!n.remindAt!.isBefore(today)) hhmm(n.remindAt!),
+        ].whereType<String>().join(' — '),
+    ];
+  }
+
+  /// Noxo has brought the due reminders: they stop being news.
+  Future<void> _markRemindersSeen() async {
+    final now = DateTime.now();
+    final fresh = _book.newReminders(now);
+    if (fresh.isEmpty) return;
+    for (final n in fresh) {
+      _book.putNote(n.copyWith(reminded: true, updatedAt: now));
+    }
+    await _saveProjects();
+  }
+
+  /// Checked every minute: a reminder whose time has come makes Noxo carry
+  /// an envelope.
+  Future<void> _checkReminders() async {
+    final had = widget.brain.carrying;
+    _updateCarrying();
+    if (had != widget.brain.carrying) await _refreshMenu();
+  }
+
   // Morning brief.
   Brief? _brief;
   bool _briefing = false;
@@ -166,7 +221,9 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
   /// Noxo holds an envelope while he has news: an update or an unread brief.
   void _updateCarrying() {
     final brief = _todayBrief;
-    widget.brain.carrying = _update != null || (brief != null && !brief.read);
+    widget.brain.carrying = _update != null ||
+        (brief != null && !brief.read) ||
+        _book.newReminders(DateTime.now()).isNotEmpty;
   }
 
   /// At the first sign of life of the day, Noxo fetches the day and brings
@@ -188,8 +245,12 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
       final data = _today;
       // Without today's data (Home Assistant unreachable), try again later.
       if (data == null || !isFromToday(data, now)) return;
-      final ai = await HaClient(_haUrl, _haToken).aiBrief(data, now);
-      final brief = Brief(day: dayKey(now), text: ai ?? offlineBrief(data, now), byAi: ai != null);
+      final reminders = _reminderLines(now);
+      final ai = await HaClient(_haUrl, _haToken).aiBrief(data, now, reminders: reminders);
+      final brief = Brief(
+          day: dayKey(now),
+          text: ai ?? offlineBrief(data, now, reminders: reminders),
+          byAi: ai != null);
       _brief = brief;
       await widget.prefs.setString('brief', jsonEncode(brief.toJson()));
       if (!mounted) return;
@@ -237,10 +298,18 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     return null;
   }
 
-  void _openPanel() {
-    if (_panelOpen) return;
+  /// [projects]: opens on the projects (by default when reminders wait).
+  void _openPanel({bool? projects}) {
+    if (_panelOpen) {
+      if (projects != null) setState(() => _projectsView = projects);
+      return;
+    }
     widget.desktop.enterPanel(widget.brain.pos, kPanelSize);
-    setState(() => _panelOpen = true);
+    setState(() {
+      _panelOpen = true;
+      _projectsView = projects ?? _book.newReminders(DateTime.now()).isNotEmpty;
+    });
+    unawaited(_markRemindersSeen());
     _watchOutsideClick();
     unawaited(_markBriefRead());
     unawaited(_refreshToday());
@@ -280,10 +349,14 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     _todayTimer = Timer.periodic(const Duration(minutes: 30), (_) => _refreshToday());
     _firstToday = Timer(const Duration(seconds: 5), _refreshToday);
     _loadBrief();
+    _loadProjects();
     _updateCarrying();
     // Lets the installer that started this Noxo finish before cleaning up.
     _cleanUpdate = Timer(const Duration(seconds: 30), cleanUpdate);
-    _briefTimer = Timer.periodic(const Duration(minutes: 1), (_) => _checkBrief());
+    _briefTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      _checkBrief();
+      _checkReminders();
+    });
   }
 
   Timer? _firstToday;
@@ -388,6 +461,7 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
       MenuItem(
           key: 'today',
           label: _todayBrief?.read == false ? "Aujourd'hui (brief à lire)" : "Aujourd'hui"),
+      MenuItem(key: 'projects', label: _projectsLabel()),
       MenuItem(key: 'recall', label: 'Rappeler Noxo'),
       MenuItem.checkbox(
           key: 'startup', label: 'Lancer au démarrage de Windows', checked: _startup),
@@ -396,6 +470,11 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
       MenuItem.separator(),
       MenuItem(key: 'quit', label: 'Quitter'),
     ]));
+  }
+
+  String _projectsLabel() {
+    final n = _book.dueReminders(DateTime.now()).length;
+    return n == 0 ? 'Projets' : 'Projets ($n rappel${n > 1 ? 's' : ''})';
   }
 
   static const _prankLabels = {
@@ -439,7 +518,9 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
       case 'espiegle':
         await _setMode(NoxoMode.espiegle);
       case 'today':
-        _panelOpen ? _closePanel() : _openPanel();
+        _panelOpen && !_projectsView ? _closePanel() : _openPanel(projects: false);
+      case 'projects':
+        _panelOpen && _projectsView ? _closePanel() : _openPanel(projects: true);
       case 'work':
         await _toggleNest();
       case 'recall':
@@ -490,7 +571,14 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
       ),
       home: Scaffold(
         backgroundColor: Colors.transparent,
-        body: _panelOpen
+        body: _panelOpen && _projectsView
+            ? ProjectsPanel(
+                book: _book,
+                onChanged: () => unawaited(_saveProjects()),
+                onToday: () => setState(() => _projectsView = false),
+                onClose: _closePanel,
+              )
+            : _panelOpen
             ? TodayPanel(
                 now: DateTime.now(),
                 data: _today,
@@ -501,6 +589,8 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
                 onRefresh: _refreshToday,
                 onClose: _closePanel,
                 onSaveSettings: _saveHaSettings,
+                reminders: _reminderLines(DateTime.now()),
+                onProjects: () => setState(() => _projectsView = true),
               )
             : NoxoView(
                 brain: widget.brain,

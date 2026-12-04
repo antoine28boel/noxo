@@ -108,12 +108,12 @@ class HaClient {
   /// Asks Home Assistant's AI (its default "AI task" entity) to write the
   /// morning brief. Null when no AI is set up or it fails: Noxo then writes
   /// it himself.
-  Future<String?> aiBrief(TodayData data, DateTime now) async {
+  Future<String?> aiBrief(TodayData data, DateTime now, {List<String> reminders = const []}) async {
     try {
       final json = await _request(
         'POST',
         _uri('/api/services/ai_task/generate_data', const {'return_response': ''}),
-        body: {'task_name': 'Brief du matin de Noxo', 'instructions': briefInstructions(data, now)},
+        body: {'task_name': 'Brief du matin de Noxo', 'instructions': briefInstructions(data, now, reminders: reminders)},
         timeout: const Duration(seconds: 60),
       );
       return parseAiTaskText(json);

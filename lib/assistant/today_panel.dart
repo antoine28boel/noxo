@@ -26,7 +26,13 @@ class TodayPanel extends StatefulWidget {
     required this.onRefresh,
     required this.onClose,
     required this.onSaveSettings,
+    this.reminders = const [],
+    required this.onProjects,
   });
+
+  /// Project reminders due today ("Noxo — chasse au curseur · 09:00").
+  final List<String> reminders;
+  final VoidCallback onProjects;
 
   final DateTime now;
 
@@ -122,6 +128,7 @@ class _TodayPanelState extends State<TodayPanel> {
               ],
             ),
           ),
+          if (!_settings) _HeaderButton(label: 'Projets', onTap: widget.onProjects),
           if (!_settings && widget.configured)
             _HeaderButton(label: 'Actualiser', onTap: widget.onRefresh),
           _HeaderButton(
@@ -151,6 +158,14 @@ class _TodayPanelState extends State<TodayPanel> {
                 padding: EdgeInsets.only(top: 6),
                 child: Text('Rédigé par l\'IA de Home Assistant',
                     style: TextStyle(color: _muted, fontSize: 11)),
+              ),
+          ]),
+        if (widget.reminders.isNotEmpty)
+          _Section(title: 'Rappels de projets', children: [
+            for (final r in widget.reminders)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Text('•  $r'),
               ),
           ]),
         if (!widget.configured)
