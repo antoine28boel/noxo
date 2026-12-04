@@ -55,6 +55,12 @@ class WinDesktop implements Desktop {
         SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
   }
 
+  /// Moves and resizes Noxo's window at once, without activating it.
+  void setWindowBounds(int x, int y, int width, int height) {
+    SetWindowPos(ownWindow, HWND_TOPMOST, x, y, width, height,
+        SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+  }
+
   /// Makes Noxo's window a fully opaque layered window, once at startup.
   ///
   /// A layered window is not drawn at all until it has layered attributes, so

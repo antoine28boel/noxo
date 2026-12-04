@@ -15,6 +15,7 @@ import 'assistant/today.dart';
 import 'assistant/today_panel.dart';
 import 'noxo/brain.dart';
 import 'noxo/feather.dart';
+import 'noxo/news_menu.dart';
 import 'noxo/noxo_view.dart';
 import 'update/updater.dart';
 import 'win/win_desktop.dart';
@@ -163,17 +164,52 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     return brief != null && brief.day == dayKey(DateTime.now()) ? brief : null;
   }
 
-  /// Noxo holds an envelope while he has news: an update or an unread brief.
-  void _updateCarrying() {
+  /// Until when "Plus tard" keeps the brief out of Noxo's menu.
+  DateTime? _briefSnoozedUntil;
+
+  /// Noxo's news changed: his menu is rebuilt.
+  void _newsChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// What Noxo has to tell you, shown in a menu beside him.
+  List<NewsItem> get _news {
+    final update = _update;
     final brief = _todayBrief;
-    widget.brain.carrying = _update != null || (brief != null && !brief.read);
+    final snoozed = _briefSnoozedUntil;
+    return [
+      if (update != null)
+        NewsItem(
+          title: _installing ? 'Mise à jour en cours…' : 'Une mise à jour est arrivée',
+          detail: _installing ? null : (_updateError ?? 'Version ${update.build}'),
+          actions: _installing
+              ? const []
+              : [
+                  NewsAction('Refuser', () => _answerUpdate(false)),
+                  NewsAction('Installer', () => _answerUpdate(true), primary: true),
+                ],
+        ),
+      if (brief != null &&
+          !brief.read &&
+          (snoozed == null || DateTime.now().isAfter(snoozed)))
+        NewsItem(
+          title: 'Ton brief du jour est prêt',
+          actions: [
+            NewsAction('Plus tard', () {
+              _briefSnoozedUntil = DateTime.now().add(const Duration(hours: 1));
+              _newsChanged();
+            }),
+            NewsAction('Lire', _openPanel, primary: true),
+          ],
+        ),
+    ];
   }
 
   /// At the first sign of life of the day, Noxo fetches the day and brings
   /// the brief. Checked every minute.
   Future<void> _checkBrief() async {
-    // Yesterday's unread brief is no longer news.
-    _updateCarrying();
+    // Yesterday's unread brief is no longer news; a snoozed one comes back.
+    _newsChanged();
     final now = DateTime.now();
     if (!_haConfigured || _briefing) return;
     if (!briefDue(now, _brief?.day)) return;
@@ -193,7 +229,7 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
       _brief = brief;
       await widget.prefs.setString('brief', jsonEncode(brief.toJson()));
       if (!mounted) return;
-      _updateCarrying();
+      _newsChanged();
       await _refreshMenu();
     } finally {
       _briefing = false;
@@ -205,7 +241,7 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     if (brief == null || brief.read) return;
     _brief = brief.markRead();
     await widget.prefs.setString('brief', jsonEncode(_brief!.toJson()));
-    _updateCarrying();
+    _newsChanged();
     await _refreshMenu();
   }
 
@@ -280,7 +316,6 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     _todayTimer = Timer.periodic(const Duration(minutes: 30), (_) => _refreshToday());
     _firstToday = Timer(const Duration(seconds: 5), _refreshToday);
     _loadBrief();
-    _updateCarrying();
     // Lets the installer that started this Noxo finish before cleaning up.
     _cleanUpdate = Timer(const Duration(seconds: 30), cleanUpdate);
     _briefTimer = Timer.periodic(const Duration(minutes: 1), (_) => _checkBrief());
@@ -297,7 +332,7 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     final declined = widget.prefs.getInt('update_declined') ?? 0;
     if (update == null || (!manual && update.build <= declined)) return;
     _update = update;
-    _updateCarrying();
+    _newsChanged();
     await _refreshMenu();
   }
 
@@ -306,13 +341,14 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     if (update == null || _installing) return;
     if (!accept) {
       _update = null;
-      _updateCarrying();
+      _newsChanged();
       await widget.prefs.setInt('update_declined', update.build);
       await _refreshMenu();
       return;
     }
     _installing = true;
     _updateError = null;
+    _newsChanged();
     await _refreshMenu();
     final error = await downloadAndInstall(update);
     if (error == null) {
@@ -322,6 +358,7 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     // Keep the offer so it can be tried again.
     _updateError = error;
     _installing = false;
+    _newsChanged();
     await _refreshMenu();
   }
 
@@ -508,6 +545,7 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
                 onMouseOver: (over) => widget.desktop.setClickThrough(!over),
                 onDoubleClick: _openPanel,
                 onToggleNest: _toggleNest,
+                news: _news,
                 onNestMoved: () {
                   widget.prefs.setDouble('nest_x', widget.brain.nestX);
                   widget.prefs.setBool('nest_bottom', widget.brain.nestBottom);
