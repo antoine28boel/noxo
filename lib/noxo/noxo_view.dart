@@ -190,7 +190,12 @@ class _NoxoViewState extends State<NoxoView> with SingleTickerProviderStateMixin
             // Clicks on the menu never reach Noxo (no drag, no double click).
             child: Listener(
               behavior: HitTestBehavior.opaque,
-              child: NewsMenu(key: _menuKey, items: widget.news),
+              // Pops open from Noxo's side.
+              child: PopIn(
+                alignment:
+                    side == _MenuSide.right ? Alignment.bottomLeft : Alignment.bottomRight,
+                child: NewsMenu(key: _menuKey, items: widget.news),
+              ),
             ),
           ),
       ],

@@ -534,16 +534,21 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
                 children: [
                   const SizedBox(height: kPanelPerchHeight, child: PanelNoxo()),
                   Expanded(
-                    child: TodayPanel(
-                      now: DateTime.now(),
-                      data: _today,
-                      brief: _todayBrief,
-                      status: _todayStatus,
-                      configured: _haConfigured,
-                      haUrl: _haUrl,
-                      onRefresh: _refreshToday,
-                      onClose: _closePanel,
-                      onSaveSettings: _saveHaSettings,
+                    // Unfolds from under Noxo's feet.
+                    child: PopIn(
+                      alignment: Alignment.topCenter,
+                      duration: const Duration(milliseconds: 260),
+                      child: TodayPanel(
+                        now: DateTime.now(),
+                        data: _today,
+                        brief: _todayBrief,
+                        status: _todayStatus,
+                        configured: _haConfigured,
+                        haUrl: _haUrl,
+                        onRefresh: _refreshToday,
+                        onClose: _closePanel,
+                        onSaveSettings: _saveHaSettings,
+                      ),
                     ),
                   ),
                 ],

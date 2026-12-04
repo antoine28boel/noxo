@@ -97,3 +97,31 @@ class NewsMenu extends StatelessWidget {
           );
   }
 }
+
+/// Makes [child] pop open from [alignment]: it grows and fades in.
+class PopIn extends StatelessWidget {
+  const PopIn({
+    super.key,
+    required this.child,
+    this.alignment = Alignment.center,
+    this.duration = const Duration(milliseconds: 220),
+  });
+
+  final Widget child;
+  final Alignment alignment;
+  final Duration duration;
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: duration,
+      curve: Curves.easeOutBack,
+      child: child,
+      builder: (context, t, child) => Opacity(
+        opacity: t.clamp(0.0, 1.0),
+        child: Transform.scale(scale: 0.6 + 0.4 * t, alignment: alignment, child: child),
+      ),
+    );
+  }
+}
