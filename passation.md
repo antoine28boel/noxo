@@ -74,7 +74,7 @@ Un **assistant de vie** nommé **Noxo**, un hibou :
 
 ## 5. État actuel du code (étape 1 : compagnon de bureau Windows)
 
-Dépôt : `antoine28boel/nox`, branche `main`. Le build GitHub Actions
+Dépôt : `antoine28boel/noxo`, branche `main`. Le build GitHub Actions
 (`.github/workflows/build-windows.yml`) passe : analyse, 10 tests, build
 Windows, artefact `noxo-windows` (zip contenant `noxo.exe` + DLL + `data/`).
 
@@ -145,7 +145,7 @@ Prérequis : Flutter stable (le CI utilise 3.47.9) et Visual Studio 2022 avec
 la charge « Développement Desktop en C++ ».
 
 ```bash
-git clone https://github.com/antoine28boel/nox.git
+git clone https://github.com/antoine28boel/noxo.git
 cd nox
 flutter pub get
 flutter test
