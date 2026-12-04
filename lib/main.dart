@@ -275,7 +275,9 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
 
   void _openPanel() {
     if (_panelOpen) return;
-    widget.desktop.enterPanel(widget.brain.pos, kPanelSize);
+    // Noxo stays in sight, sitting on top of the panel.
+    widget.desktop.enterPanel(
+        widget.brain.pos, Size(kPanelSize.width, kPanelSize.height + kPanelPerchHeight));
     setState(() => _panelOpen = true);
     _watchOutsideClick();
     unawaited(_markBriefRead());
@@ -528,16 +530,23 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
       home: Scaffold(
         backgroundColor: Colors.transparent,
         body: _panelOpen
-            ? TodayPanel(
-                now: DateTime.now(),
-                data: _today,
-                brief: _todayBrief,
-                status: _todayStatus,
-                configured: _haConfigured,
-                haUrl: _haUrl,
-                onRefresh: _refreshToday,
-                onClose: _closePanel,
-                onSaveSettings: _saveHaSettings,
+            ? Column(
+                children: [
+                  const SizedBox(height: kPanelPerchHeight, child: PanelNoxo()),
+                  Expanded(
+                    child: TodayPanel(
+                      now: DateTime.now(),
+                      data: _today,
+                      brief: _todayBrief,
+                      status: _todayStatus,
+                      configured: _haConfigured,
+                      haUrl: _haUrl,
+                      onRefresh: _refreshToday,
+                      onClose: _closePanel,
+                      onSaveSettings: _saveHaSettings,
+                    ),
+                  ),
+                ],
               )
             : NoxoView(
                 brain: widget.brain,

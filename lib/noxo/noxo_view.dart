@@ -8,6 +8,7 @@ import '../win/win_desktop.dart';
 import 'brain.dart';
 import 'news_menu.dart';
 import 'owl_painter.dart';
+import 'pose.dart';
 
 /// Size of Noxo's window and where his feet sit inside it (logical pixels).
 const kNoxoWindowSize = NoxoGeometry.windowSize;
@@ -224,6 +225,56 @@ class _NoxoViewState extends State<NoxoView> with SingleTickerProviderStateMixin
       child: CustomPaint(
         size: _windowSize,
         painter: OwlPainter(pose: widget.brain.pose, feet: _feet, windowSize: _windowSize),
+      ),
+    );
+  }
+}
+
+/// Height of the strip above the "Aujourd'hui" panel where Noxo sits.
+const kPanelPerchHeight = 118.0;
+
+/// Noxo sitting calmly on top of the "Aujourd'hui" panel: he breathes and
+/// blinks, at a slow pace.
+class PanelNoxo extends StatefulWidget {
+  const PanelNoxo({super.key});
+
+  @override
+  State<PanelNoxo> createState() => _PanelNoxoState();
+}
+
+class _PanelNoxoState extends State<PanelNoxo> {
+  final _pose = NoxoPose();
+  final _clock = Stopwatch()..start();
+  late final Timer _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(milliseconds: 80), (_) {
+      final t = _clock.elapsedMilliseconds / 1000;
+      _pose
+        ..time = t
+        // A short blink every 4 seconds.
+        ..eyeOpen = t % 4 > 3.85 ? 0.05 : 1
+        // He looks down at the panel.
+        ..look = const Offset(0, 0.5)
+        ..changed();
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    _pose.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, box) => CustomPaint(
+        size: box.biggest,
+        painter: OwlPainter(pose: _pose, feet: Offset(box.maxWidth / 2, box.maxHeight)),
       ),
     );
   }
