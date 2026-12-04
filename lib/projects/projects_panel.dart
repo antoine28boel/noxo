@@ -242,7 +242,7 @@ class _ProjectsPanelState extends State<ProjectsPanel> {
     final project = _projectName(n);
     return _Row(
       text: n.text,
-      detail: [if (project != null) project, reminderLabel(n.remindAt!, now)].join(' · '),
+      detail: [?project, reminderLabel(n.remindAt!, now)].join(' · '),
       actions: [
         _Action('Fait', () => _setNote(n, (n, t) => n.copyWith(done: true, updatedAt: t))),
         _Action(
@@ -266,7 +266,7 @@ class _ProjectsPanelState extends State<ProjectsPanel> {
     final days = DateTime.now().difference(n.updatedAt).inDays;
     return _Row(
       text: n.text,
-      detail: [if (project != null) project, 'notée il y a $days j'].join(' · '),
+      detail: [?project, 'notée il y a $days j'].join(' · '),
       actions: [
         _Action('Vu', () => _setNote(n, (n, t) => n.copyWith(reviewedAt: t, updatedAt: t))),
         _Action('Fait', () => _setNote(n, (n, t) => n.copyWith(done: true, updatedAt: t))),
@@ -279,7 +279,7 @@ class _ProjectsPanelState extends State<ProjectsPanel> {
   Widget _noteRow(Note n, DateTime now, {bool showProject = false, bool canFile = false}) {
     final project = showProject ? _projectName(n) : null;
     final detail = [
-      if (project != null) project,
+      ?project,
       if (showProject || canFile) noteKindLabels[n.kind]!.toLowerCase(),
       if (n.remindAt != null) 'rappel ${reminderLabel(n.remindAt!, now)}',
     ].join(' · ');
