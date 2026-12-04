@@ -101,6 +101,7 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
 
   // "Aujourd'hui" panel.
   bool _panelOpen = false;
+  bool _panelClosing = false;
 
   /// Where Noxo's feet were in the panel window when it opened (logical px).
   Offset _panelStart = Offset.zero;
@@ -302,12 +303,22 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     });
   }
 
+  /// Noxo flies back to his place while the panel rolls down, then the
+  /// window shrinks back ([_panelClosed]).
   void _closePanel() {
     _outsideClick?.cancel();
     _outsideClick = null;
+    if (!_panelOpen || _panelClosing) return;
+    setState(() => _panelClosing = true);
+  }
+
+  void _panelClosed() {
     if (!_panelOpen) return;
     widget.desktop.leavePanel(kNoxoWindowSize);
-    setState(() => _panelOpen = false);
+    setState(() {
+      _panelOpen = false;
+      _panelClosing = false;
+    });
   }
 
   @override
@@ -536,6 +547,8 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
         body: _panelOpen
             ? PanelWithNoxo(
                 start: _panelStart,
+                closing: _panelClosing,
+                onClosed: _panelClosed,
                 panel: TodayPanel(
                   now: DateTime.now(),
                   data: _today,

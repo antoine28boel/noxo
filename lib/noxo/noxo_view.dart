@@ -241,12 +241,22 @@ const kPanelPerchHeight = 118.0;
 
 /// The "Aujourd'hui" panel opening: it unrolls upward while Noxo flies from
 /// where he was ([start], his feet in this window, logical px) to the top of
-/// it, then sits there, breathing and blinking at a slow pace.
+/// it, then sits there, breathing and blinking at a slow pace. When
+/// [closing], the other way round: the panel rolls down while he flies back
+/// to [start], then [onClosed] is called.
 class PanelWithNoxo extends StatefulWidget {
-  const PanelWithNoxo({super.key, required this.start, required this.panel});
+  const PanelWithNoxo({
+    super.key,
+    required this.start,
+    required this.panel,
+    this.closing = false,
+    this.onClosed,
+  });
 
   final Offset start;
   final Widget panel;
+  final bool closing;
+  final VoidCallback? onClosed;
 
   @override
   State<PanelWithNoxo> createState() => _PanelWithNoxoState();
@@ -294,8 +304,21 @@ class _PanelWithNoxoState extends State<PanelWithNoxo> with SingleTickerProvider
   /// 0 → 1 → 0 along the flight: how much he leans into it.
   double _lean = 0;
 
+  @override
+  void didUpdateWidget(PanelWithNoxo old) {
+    super.didUpdateWidget(old);
+    if (widget.closing && !old.closing) {
+      _idle?.cancel();
+      _idle = null;
+      if (!_clock.isRunning) _clock.start();
+      _open.reverse().whenComplete(() {
+        if (mounted) widget.onClosed?.call();
+      });
+    }
+  }
+
   void _sit() {
-    if (!mounted) return;
+    if (!mounted || widget.closing) return;
     _idle = Timer.periodic(const Duration(milliseconds: 80), (_) {
       final time = _clock.elapsedMilliseconds / 1000;
       _pose
@@ -353,7 +376,7 @@ class _PanelWithNoxoState extends State<PanelWithNoxo> with SingleTickerProvider
                   heightFactor: reveal,
                   child: SizedBox(
                     height: math.max(0, size.height - kPanelPerchHeight),
-                    child: widget.panel,
+                    child: IgnorePointer(ignoring: widget.closing, child: widget.panel),
                   ),
                 ),
               ),
