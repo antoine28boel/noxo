@@ -221,3 +221,33 @@ Entrées : voix / chat / clic île / événements (HA, agenda, système)
   outils en plus, désactivés sans réseau.
 - **Android** : même orchestrateur Dart ; `pc.*` remplacé par des outils
   Android ; le LLM peut tourner sur le PC ou le serveur HA via le réseau.
+
+## 10. Noxo TV (écran d'accueil de la TV)
+
+Branche `feat/tv-launcher`. TV de l'utilisateur : **TCL sous Google TV**.
+Jellyfin et Home Assistant tournent déjà chez lui.
+
+- Code : `lib/tv/` (point d'entrée `main_tv.dart`), réutilise
+  `owl_painter.dart`, `pose.dart`, `assistant/` (HA, brief, aujourd'hui).
+  `tiles.dart` est en Dart pur (testé dans `test/tv_tiles_test.dart`).
+- Android : seuls `AndroidManifest.xml` (accueil HOME + LEANBACK_LAUNCHER),
+  `MainActivity.kt` (canal `noxo/tv` : lister/lancer les apps, ouvrir une
+  URL, paramètres) et `res/drawable/tv_banner.xml` sont versionnés ; le reste
+  est généré par `flutter create --platforms=android --org fr.noxo .`
+  (`.gitignore` en conséquence). Id d'app : `fr.noxo.noxo`.
+- CI : `.github/workflows/build-tv.yml` → artefact `noxo-tv`, et sur
+  `release` / Run workflow une pré-release `tv-N` (pré-release pour ne pas
+  masquer les mises à jour Windows, qui lisent `releases/latest`).
+- Signature : secret `NOXO_TV_KEYSTORE` (keystore base64, alias
+  `androiddebugkey`, mot de passe `android`), sinon clé jetable et la TV
+  refusera la mise à jour (désinstaller d'abord).
+- Installation : `tools/install-tv.ps1 -Tv <ip>` (ADB). Remplacer l'accueil :
+  `adb shell pm disable-user --user 0 com.google.android.apps.tv.launcherx`.
+- Préférences (shared_preferences) : `ha_url`, `ha_token`, `today_cache`,
+  `brief` (mêmes clés que Windows), `tv_favorites`, `tv_ha_chosen`,
+  `tv_ha_cache`, `tv_browser`.
+- Jamais testé sur la vraie TV : focus à la télécommande, sortie de veille,
+  saisie du jeton (clavier TV ou appli Google TV du téléphone).
+- Idées suivantes : mise à jour de l'APK par Noxo lui-même, voix
+  (« Hey Noxo » via le micro de la télécommande), widgets HA (température,
+  caméra), économiseur d'écran avec Noxo endormi.

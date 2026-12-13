@@ -46,3 +46,20 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Android (Noxo TV): only Noxo's own files are versioned, the rest comes from
+# `flutter create --platforms=android --org fr.noxo .` (see build-tv.yml).
+/android/*
+!/android/app/
+/android/app/*
+!/android/app/src/
+/android/app/src/*
+!/android/app/src/main/
+/android/app/src/main/*
+!/android/app/src/main/AndroidManifest.xml
+!/android/app/src/main/kotlin/
+!/android/app/src/main/res/
+/android/app/src/main/res/*
+!/android/app/src/main/res/drawable/
+/android/app/src/main/res/drawable/*
+!/android/app/src/main/res/drawable/tv_banner.xml

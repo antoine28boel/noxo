@@ -7,7 +7,7 @@ agenda, budget Actual) relié à Home Assistant.
 
 ## Installer
 
-1. Onglet **Actions** du dépôt → dernier run **Build Windows** réussi.
+1. Onglet **Actions** du dépôt → dernier run **Build Windows** réussi (pour la TV : voir **Noxo TV** plus bas).
 2. Télécharger l'artefact **noxo-windows** et le dézipper.
 3. Lancer `noxo.exe`.
 
@@ -59,3 +59,34 @@ flutter run -d windows
 - `lib/noxo/owl_painter.dart` : dessin de Noxo (style A).
 - `lib/win/win_desktop.dart` : accès aux fenêtres Windows (Win32).
 - `lib/main.dart` : fenêtre transparente, icône de notification, réglages.
+- `lib/tv/` : Noxo TV, l'écran d'accueil de la TV (voir plus bas).
+
+## Noxo TV (Google TV / Android TV)
+
+Noxo devient l'écran d'accueil de la TV : Noxo et son mot du jour à gauche,
+et à droite des rangées de tuiles pilotées à la télécommande :
+
+- **Favoris** : apps (Jellyfin, YouTube…) et sites (Cinepulse…), plus
+  Home Assistant et les réglages ;
+- **Maison** : scènes et scripts de Home Assistant, lancés d'un clic ;
+- **Aujourd'hui** : agenda et tâches (comme sur Windows) ;
+- **Applications** : toutes les apps de la TV, sans pub ni recommandations.
+
+Noxo suit du regard la tuile sélectionnée et s'endort si on oublie la
+télécommande. Tout se règle dans la tuile **Réglages** (adresse et jeton
+Home Assistant, favoris, actions affichées, navigateur pour les sites).
+
+Compilation : workflow **Build TV** (`.github/workflows/build-tv.yml`),
+sur un push de `release` ou d'une branche `feat/tv-*`, ou via « Run
+workflow ». Installation depuis le PC (ADB, débogage activé sur la TV) :
+
+```powershell
+.\tools\install-tv.ps1 -Tv 192.168.1.50
+```
+
+Pour que Noxo remplace l'accueil Google TV, désactiver le launcher d'origine
+(réversible avec `pm enable`) :
+
+```powershell
+adb shell pm disable-user --user 0 com.google.android.apps.tv.launcherx
+```

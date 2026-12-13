@@ -66,9 +66,18 @@ class HaClient {
     }
   }
 
+  /// The answer of `/api/states`: every entity with its state.
+  Future<Object?> states() => _request('GET', _uri('/api/states'));
+
+  /// Calls a service, e.g. `scene.turn_on` with `{'entity_id': 'scene.cinema'}`.
+  Future<void> callService(String domain, String service, Map<String, Object?> data) async {
+    await _request('POST', _uri('/api/services/$domain/$service'), body: data);
+  }
+
   /// Fetches today's agenda, the weather and the tasks still to do.
-  Future<TodayData> fetchToday(DateTime now) async {
-    final found = discoverEntities(await _request('GET', _uri('/api/states')));
+  /// [states] reuses an answer of [states] already fetched.
+  Future<TodayData> fetchToday(DateTime now, {Object? states}) async {
+    final found = discoverEntities(states ?? await this.states());
 
     final dayStart = DateTime(now.year, now.month, now.day);
     final dayEnd = DateTime(now.year, now.month, now.day + 1);
