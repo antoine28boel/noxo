@@ -2,7 +2,7 @@
     <!-- Noxo TV: the home screen of the TV (Google TV / Android TV).
          Only this file, MainActivity.kt and res/drawable/tv_banner.xml are
          versioned: the rest of the Android project comes from
-         `flutter create --platforms=android --org fr.noxo .` -->
+         flutter create (see .github/workflows/build-tv.yml). -->
 
     <uses-permission android:name="android.permission.INTERNET" />
 
