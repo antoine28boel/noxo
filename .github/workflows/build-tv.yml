@@ -63,8 +63,10 @@ jobs:
       - name: Report build error
         if: failure()
         run: |
-          tail -n 80 build.log | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}' > tail.txt
-          echo "::error title=flutter build apk::$(cat tail.txt)"
+          # Without the download progress bars; an annotation holds ~4 KB.
+          tr '\r' '\n' < build.log | grep -v -E '^\s*\[=*\s*\]|^\s*$' | tail -n 40 \
+            | cut -c1-160 | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}' > tail.txt
+          echo "::error title=flutter build apk::$(tail -c 3800 tail.txt)"
       - run: cp build/app/outputs/flutter-apk/app-release.apk noxo-tv.apk
 
       - uses: actions/upload-artifact@v7
