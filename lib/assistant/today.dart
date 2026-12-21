@@ -24,12 +24,12 @@ class AgendaEvent {
   final String calendar;
 
   Map<String, Object?> toJson() => {
-        'title': title,
-        'start': start.toUtc().toIso8601String(),
-        'end': end.toUtc().toIso8601String(),
-        'allDay': allDay,
-        'calendar': calendar,
-      };
+    'title': title,
+    'start': start.toUtc().toIso8601String(),
+    'end': end.toUtc().toIso8601String(),
+    'allDay': allDay,
+    'calendar': calendar,
+  };
 
   static AgendaEvent? fromJson(Object? json) {
     if (json is! Map) return null;
@@ -59,8 +59,11 @@ class WeatherNow {
   final double? temperature;
   final String unit;
 
-  Map<String, Object?> toJson() =>
-      {'condition': condition, 'temperature': temperature, 'unit': unit};
+  Map<String, Object?> toJson() => {
+    'condition': condition,
+    'temperature': temperature,
+    'unit': unit,
+  };
 
   static WeatherNow? fromJson(Object? json) {
     if (json is! Map) return null;
@@ -78,21 +81,17 @@ class WeatherNow {
 
 /// Everything shown in the "Aujourd'hui" panel, as last fetched.
 class TodayData {
-  const TodayData({
-    required this.fetchedAt,
-    this.weather,
-    this.events = const [],
-  });
+  const TodayData({required this.fetchedAt, this.weather, this.events = const []});
 
   final DateTime fetchedAt;
   final WeatherNow? weather;
   final List<AgendaEvent> events;
 
   Map<String, Object?> toJson() => {
-        'fetchedAt': fetchedAt.toUtc().toIso8601String(),
-        'weather': weather?.toJson(),
-        'events': [for (final e in events) e.toJson()],
-      };
+    'fetchedAt': fetchedAt.toUtc().toIso8601String(),
+    'weather': weather?.toJson(),
+    'events': [for (final e in events) e.toJson()],
+  };
 
   static TodayData? fromJson(Object? json) {
     if (json is! Map) return null;
@@ -106,8 +105,7 @@ class TodayData {
       weather: WeatherNow.fromJson(json['weather']),
       events: [
         if (events is List)
-          for (final e in events)
-            ?AgendaEvent.fromJson(e),
+          for (final e in events) ?AgendaEvent.fromJson(e),
       ],
     );
   }
@@ -172,13 +170,15 @@ List<AgendaEvent> parseCalendarEvents(Object? json, {String calendar = ''}) {
     if (start == null) continue;
     final rawStart = e['start'];
     final summary = e['summary'];
-    events.add(AgendaEvent(
-      title: summary is String && summary.trim().isNotEmpty ? summary.trim() : '(sans titre)',
-      start: start,
-      end: _when(e['end']) ?? start,
-      allDay: rawStart is Map && rawStart['dateTime'] == null,
-      calendar: calendar,
-    ));
+    events.add(
+      AgendaEvent(
+        title: summary is String && summary.trim().isNotEmpty ? summary.trim() : '(sans titre)',
+        start: start,
+        end: _when(e['end']) ?? start,
+        allDay: rawStart is Map && rawStart['dateTime'] == null,
+        calendar: calendar,
+      ),
+    );
   }
   return events;
 }
@@ -250,9 +250,27 @@ String? normalizeHaUrl(String input) {
   if (uri.scheme != 'https' && uri.scheme != 'http') return null;
   final path = uri.path.replaceAll(RegExp(r'/+$'), '');
   return Uri(
-          scheme: uri.scheme,
-          host: uri.host,
-          port: uri.hasPort ? uri.port : null,
-          path: path)
-      .toString();
+    scheme: uri.scheme,
+    host: uri.host,
+    port: uri.hasPort ? uri.port : null,
+    path: path,
+  ).toString();
+}
+
+/// Events grouped by day (local midnight), for [days] days from [start]
+/// (a local midnight). An event that began earlier and is still going on
+/// shows on [start]. Days without events are left out.
+Map<DateTime, List<AgendaEvent>> groupByDay(List<AgendaEvent> events, DateTime start, int days) {
+  final end = DateTime(start.year, start.month, start.day + days);
+  final byDay = <DateTime, List<AgendaEvent>>{};
+  for (final e in events) {
+    if (!e.end.isAfter(start) && !e.start.isAtSameMomentAs(start)) continue;
+    if (!e.start.isBefore(end)) continue;
+    final day = e.start.isBefore(start)
+        ? start
+        : DateTime(e.start.year, e.start.month, e.start.day);
+    (byDay[day] ??= []).add(e);
+  }
+  final keys = byDay.keys.toList()..sort();
+  return {for (final k in keys) k: byDay[k]!};
 }

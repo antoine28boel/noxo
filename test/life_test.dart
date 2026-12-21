@@ -33,8 +33,13 @@ void main() {
 
     test('a recurring task moves on when done', () {
       final s = LifeStore();
-      final t = s.addTask('Sport', morning,
-          day: morning, minutes: 18 * 60, repeat: Recurrence.weekly([1, 4]));
+      final t = s.addTask(
+        'Sport',
+        morning,
+        day: morning,
+        minutes: 18 * 60,
+        repeat: Recurrence.weekly([1, 4]),
+      );
       s.complete(t.id, morning);
       expect(s.tasks[t.id]!.day, DateTime(2026, 12, 24));
       expect(s.tasks[t.id]!.done, isFalse);
@@ -43,8 +48,13 @@ void main() {
 
     test('a missed recurring task rolls over instead of piling up', () {
       final s = LifeStore();
-      final t = s.addTask('Médicaments', morning,
-          day: DateTime(2026, 12, 18), minutes: 8 * 60, repeat: const Recurrence.daily());
+      final t = s.addTask(
+        'Médicaments',
+        morning,
+        day: DateTime(2026, 12, 18),
+        minutes: 8 * 60,
+        repeat: const Recurrence.daily(),
+      );
       expect(s.rollOver(morning), isTrue);
       expect(s.tasks[t.id]!.day, DateTime(2026, 12, 21));
       expect(s.overdue(morning), isEmpty);
@@ -68,8 +78,13 @@ void main() {
 
     test('the next occurrence of a recurring task reminds again', () {
       final s = LifeStore();
-      final t = s.addTask('Pilule', morning,
-          day: morning, minutes: 8 * 60, repeat: const Recurrence.daily());
+      final t = s.addTask(
+        'Pilule',
+        morning,
+        day: morning,
+        minutes: 8 * 60,
+        repeat: const Recurrence.daily(),
+      );
       s.dismissReminder(t.id, morning);
       expect(s.reminders(morning), isEmpty);
       final tomorrow = DateTime(2026, 12, 22, 8);
@@ -111,8 +126,14 @@ void main() {
     test('survives a round trip', () {
       final s = LifeStore();
       final p = s.addProject('Site', morning, deadline: DateTime(2027, 1, 15));
-      final t = s.addTask('Sport', morning,
-          day: morning, minutes: 1110, repeat: Recurrence.weekly([1, 4]), projectId: p.id);
+      final t = s.addTask(
+        'Sport',
+        morning,
+        day: morning,
+        minutes: 1110,
+        repeat: Recurrence.weekly([1, 4]),
+        projectId: p.id,
+      );
       s.complete(t.id, morning);
       final back = LifeStore.fromJson(jsonDecode(jsonEncode(s.toJson())));
       final bt = back.tasks[t.id]!;
@@ -185,8 +206,13 @@ void main() {
       expect(dayLabel(DateTime(2026, 12, 25), morning), 'vendredi');
       expect(dayLabel(DateTime(2027, 1, 15), morning), 'ven. 15 janv. 2027');
       final s = LifeStore();
-      final t = s.addTask('Sport', morning,
-          day: DateTime(2026, 12, 24), minutes: 1110, repeat: Recurrence.weekly([1, 4]));
+      final t = s.addTask(
+        'Sport',
+        morning,
+        day: DateTime(2026, 12, 24),
+        minutes: 1110,
+        repeat: Recurrence.weekly([1, 4]),
+      );
       expect(whenLabel(t, morning), 'jeudi 18:30 · chaque lundi et jeudi');
       expect(briefTasks(s, DateTime(2026, 12, 24, 8)), ['18:30 Sport']);
     });

@@ -65,6 +65,27 @@ class LifeController extends ChangeNotifier {
     return task;
   }
 
+  /// Adds a task already understood (by the AI, for instance).
+  Task? addTask(
+    String title, {
+    DateTime? day,
+    int? minutes,
+    Recurrence repeat = const Recurrence.none(),
+    String? projectId,
+  }) {
+    if (title.trim().isEmpty) return null;
+    final task = store.addTask(
+      title,
+      now,
+      day: day,
+      minutes: minutes,
+      repeat: repeat,
+      projectId: projectId,
+    );
+    _changed();
+    return task;
+  }
+
   void complete(String id) {
     store.complete(id, now);
     _changed();

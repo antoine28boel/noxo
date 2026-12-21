@@ -5,21 +5,31 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_acrylic/flutter_acrylic.dart' as acrylic;
 import 'package:launch_at_startup/launch_at_startup.dart';
+import 'package:local_notifier/local_notifier.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'assistant/brief.dart';
 import 'assistant/ha_client.dart';
+import 'assistant/panel_style.dart';
 import 'assistant/today.dart';
-import 'assistant/today_panel.dart';
+import 'assistant/actual_client.dart';
+import 'assistant/spotify_client.dart';
+import 'assistant/chat.dart';
+import 'assistant/ollama.dart';
+import 'assistant/reminders.dart';
 import 'life/life_controller.dart';
 import 'life/review.dart';
+import 'life/tasks.dart';
+import 'assistant/today_panel.dart';
+import 'assistant/vikunja_client.dart';
 import 'noxo/brain.dart';
 import 'noxo/feather.dart';
 import 'noxo/noxo_view.dart';
 import 'update/updater.dart';
 import 'win/win_desktop.dart';
+import 'win/native.dart';
 
 Future<void> main(List<String> args) async {
   // The unpacked new version replacing the old one: no window, no tray.
@@ -54,9 +64,18 @@ Future<void> main(List<String> args) async {
     await windowManager.show(inactive: true);
   });
 
+  _keepNoxSettings();
+  if (Platform.isWindows) {
+    try {
+      await localNotifier.setup(appName: 'Noxo');
+    } catch (_) {
+      // Reminders still come in the owl's beak.
+    }
+  }
   final prefs = await SharedPreferences.getInstance();
   final mode = prefs.getString('mode') == 'espiegle' ? NoxoMode.espiegle : NoxoMode.sage;
 
+  await _moveNoxStartup();
   launchAtStartup.setup(appName: 'Noxo', appPath: Platform.resolvedExecutable);
 
   final pranks = {
@@ -106,6 +125,12 @@ class NoxoApp extends StatefulWidget {
 class _NoxoAppState extends State<NoxoApp> with TrayListener {
   bool _startup = false;
 
+  /// Folded sections of the panel and the dashboard of the "Maison" tab.
+  late final _panelMemory = PanelMemory(
+    read: widget.prefs.getString,
+    write: (key, value) => widget.prefs.setString(key, value),
+  );
+
   /// An update Noxo is offering, waiting for a yes or a no.
   UpdateInfo? _update;
   bool _installing = false;
@@ -118,10 +143,21 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
 
   // "Aujourd'hui" panel.
   bool _panelOpen = false;
+
+  // Chat (kept until the owl quits).
+  bool _panelChat = false;
+  final List<ChatMessage> _chat = [];
+  String? _conversationId;
+  bool _thinking = false;
+
+  /// The PC AI's answer as it is being written.
+  String _partial = '';
+
+  /// The PC's model is held in memory while the island's chat is open.
+  bool _modelHeld = false;
   Timer? _outsideClick;
   TodayData? _today;
   bool _todayLoading = false;
-  String? _todayError;
   Timer? _todayTimer;
 
   // Morning brief.
@@ -130,84 +166,125 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
   DateTime? _lastBriefTry;
   Timer? _briefTimer;
 
-  // Reminders and evening review.
-  int _reminderCount = 0;
+  String get _haUrl => widget.prefs.getString('ha_url') ?? '';
+  String get _haToken => widget.prefs.getString('ha_token') ?? '';
+  String get _haAgent => widget.prefs.getString('ha_agent') ?? '';
+  bool get _haConfigured => _haUrl.isNotEmpty && _haToken.isNotEmpty;
+
+  Future<void> _sendChat(String text) async {
+    if (_thinking) return;
+    setState(() {
+      _chat.add(ChatMessage(text: text, fromUser: true));
+      _thinking = true;
+    });
+    ChatMessage? answer;
+    // Chosen in the settings: the AI on this PC first, Home Assistant if it fails.
+    ChatMessage? local;
+    if (_offlineFirst) {
+      local = await _askOfflineAi("Noxo n'a pas pu répondre");
+      if (!local.error) answer = local;
+    }
+    var haProblem = "Noxo n'est pas relié à Home Assistant";
+    if (answer == null && _haConfigured) {
+      try {
+        final reply = await HaClient(
+          _haUrl,
+          _haToken,
+        ).converse(text, conversationId: _conversationId, agentId: await _chatAgent());
+        _conversationId = reply.conversationId ?? _conversationId;
+        answer = ChatMessage(text: reply.text, fromUser: false);
+      } on HaException catch (e) {
+        haProblem = e.message;
+      } catch (_) {
+        haProblem = 'Home Assistant est injoignable';
+      }
+    }
+    // Home Assistant away: the AI on this PC answers instead.
+    final message =
+        answer ??
+        (local != null
+            ? ChatMessage(
+                text: '$haProblem et l\'IA du PC ne répond pas.',
+                fromUser: false,
+                error: true,
+              )
+            : await _askOfflineAi(haProblem));
+    if (!mounted) return;
+    setState(() {
+      _chat.add(message);
+      _thinking = false;
+      _partial = '';
+    });
+  }
+
+  bool get _offlineFirst => widget.prefs.getBool('ollama_first') ?? false;
+
+  Future<void> _saveOfflineFirst(bool value) async {
+    await widget.prefs.setBool('ollama_first', value);
+    if (mounted) setState(() {});
+  }
+
+  String get _offlineModel => widget.prefs.getString('ollama_model') ?? kDefaultOllamaModel;
+
+  /// Ollama and its model, installed by Noxo himself.
+  final _offlineAi = OllamaSetup();
+  Timer? _offlineAiTimer;
+
+  Future<ChatMessage> _askOfflineAi(String haProblem) async {
+    try {
+      if (!await _offlineAi.start()) throw const OllamaException('Ollama absent');
+      final home = _haConfigured ? HaClient(_haUrl, _haToken) : null;
+      final held = _modelHeld;
+      final text = await _offlineAi.client.chat(
+        _offlineModel,
+        ollamaMessages(_chat, DateTime.now(), home: home != null),
+        home: home,
+        keepAlive: held ? -1 : null,
+        extraTools: const [reminderToolDefinition],
+        runExtra: _reminderTool,
+        onText: (text) {
+          if (mounted) setState(() => _partial = text);
+        },
+      );
+      // The island was closed meanwhile: the answer must not keep it loaded.
+      if (held && !_modelHeld) unawaited(_releaseModel(force: true));
+      return ChatMessage(text: text, fromUser: false, source: 'IA du PC');
+    } catch (_) {
+      final why = _offlineAi.busy
+          ? "l'IA du PC est en cours d'installation"
+          : "l'IA du PC ne répond pas";
+      return ChatMessage(text: '$haProblem et $why.', fromUser: false, error: true);
+    }
+  }
+
+  // Reminders: Noxo's own tasks whose time has come.
+  String get _notifyService => widget.prefs.getString('notify_service') ?? '';
   Timer? _lifeTimer;
+  Timer? _firstLife;
+
+  /// Occurrences already announced (Windows, phone), so each rings once.
+  final _rung = <String>{};
+  int _reminderCount = 0;
 
   /// Day ([dayKey]) of the last evening review brought, and whether it was read.
   String? get _eveningDay => widget.prefs.getString('evening_day');
   bool get _eveningRead => widget.prefs.getBool('evening_read') ?? true;
   bool get _eveningToday => _eveningDay == dayKey(DateTime.now());
 
-  String get _haUrl => widget.prefs.getString('ha_url') ?? '';
-  String get _haToken => widget.prefs.getString('ha_token') ?? '';
-  bool get _haConfigured => _haUrl.isNotEmpty && _haToken.isNotEmpty;
-
-  void _loadCachedToday() {
-    final cached = widget.prefs.getString('today_cache');
-    if (cached == null) return;
-    try {
-      _today = TodayData.fromJson(jsonDecode(cached));
-    } on FormatException {
-      _today = null;
-    }
-  }
-
-  /// Reads today's data from Home Assistant; keeps the last one if it fails.
-  Future<void> _refreshToday() async {
-    if (!_haConfigured || _todayLoading) return;
-    setState(() => _todayLoading = true);
-    String? error;
-    try {
-      final data = await HaClient(_haUrl, _haToken).fetchToday(DateTime.now());
-      _today = data;
-      await widget.prefs.setString('today_cache', jsonEncode(data.toJson()));
-    } on HaException catch (e) {
-      error = e.message;
-    } catch (_) {
-      error = 'Home Assistant injoignable';
-    }
-    if (!mounted) return;
-    setState(() {
-      _todayLoading = false;
-      _todayError = error;
-    });
-  }
-
-  void _loadBrief() {
-    final saved = widget.prefs.getString('brief');
-    if (saved == null) return;
-    try {
-      _brief = Brief.fromJson(jsonDecode(saved));
-    } on FormatException {
-      _brief = null;
-    }
-  }
-
-  /// Today's brief, if there is one.
-  Brief? get _todayBrief {
-    final brief = _brief;
-    return brief != null && brief.day == dayKey(DateTime.now()) ? brief : null;
-  }
-
-  /// Noxo holds an envelope while he has news: an update, an unread brief
-  /// or evening review.
-  void _updateCarrying() {
-    final brief = _todayBrief;
-    widget.brain.carrying =
-        _update != null || (brief != null && !brief.read) || (_eveningToday && !_eveningRead);
-  }
-
-  /// Checked often: missed recurring tasks, reminders whose time has come,
-  /// the evening review.
+  /// Checked often: missed recurring tasks, reminders whose time has come
+  /// (the owl comes, Windows and the phone show them), the evening review.
   Future<void> _checkLife() async {
     final life = widget.life;
     life.tick();
     final now = DateTime.now();
     final reminders = life.store.reminders(now);
     widget.brain.reminding = reminders.isNotEmpty;
+    for (final t in reminders) {
+      if (_rung.add('${t.id}@${t.occurrenceKey}@${t.snoozeUntil}')) _ring(t);
+    }
     if (reminders.length != _reminderCount) {
       _reminderCount = reminders.length;
+      _updateCarrying();
       await trayManager.setToolTip(
         reminders.isEmpty ? 'Noxo veille' : "Noxo : c'est l'heure — ${reminders.first.title}",
       );
@@ -240,6 +317,177 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     await widget.prefs.setBool('evening_read', true);
     _updateCarrying();
     await _refreshMenu();
+  }
+
+  /// A task's time has come: Windows shows it, the phone too (through Home
+  /// Assistant, if set). The owl comes on his own ([NoxoBrain.reminding]).
+  void _ring(Task t) {
+    if (Platform.isWindows) {
+      final toast =
+          LocalNotification(
+              title: 'Noxo',
+              body: t.title,
+              actions: [
+                LocalNotificationAction(text: 'Fait'),
+                LocalNotificationAction(text: 'Dans 10 min'),
+              ],
+            )
+            ..onClick = _openPanel
+            ..onClickAction = (index) {
+              index == 0
+                  ? widget.life.complete(t.id)
+                  : widget.life.snooze(t.id, const Duration(minutes: 10));
+              unawaited(_checkLife());
+            };
+      unawaited(localNotifier.notify(toast).catchError((_) {}));
+    }
+    final phone = _notifyService;
+    if (_haConfigured && phone.isNotEmpty) {
+      unawaited(
+        HaClient(_haUrl, _haToken).notify(phone, 'Rappel de Noxo', t.title).catchError((_) {}),
+      );
+    }
+  }
+
+  Future<void> _saveNotify(String service) async {
+    await widget.prefs.setString('notify_service', service);
+    if (mounted) setState(() {});
+  }
+
+  /// The AI's "creer_rappel" tool.
+  Future<String> _reminderTool(String name, Map<String, Object?> arguments) async {
+    final what = arguments['texte'];
+    if (what is! String || what.trim().isEmpty) return 'Il faut le texte de la tâche.';
+    final quand = arguments['quand'];
+    final now = DateTime.now();
+    final when = quand is String && quand.trim().isNotEmpty
+        ? parseWhen(quand) ?? parseFrenchWhen(quand, now)
+        : null;
+    if (quand is String && quand.trim().isNotEmpty && when == null) {
+      return 'Il faut la date au format AAAA-MM-JJ HH:MM.';
+    }
+    if (when == null) {
+      widget.life.addTask(what);
+      return 'Tâche ajoutée, sans date.';
+    }
+    final repeat = repeatFromWord(arguments['repetition'] as String?, when);
+    widget.life.addTask(what, day: when, minutes: when.hour * 60 + when.minute, repeat: repeat);
+    final again = repeat.repeats ? ', ${repeat.label}' : '';
+    return 'Tâche créée avec rappel le ${haDateTime(when).substring(0, 16)}$again.';
+  }
+
+  /// Island clicked: the PC's model gets loaded, so the first answer is quick.
+  Future<void> _holdModel() async {
+    _modelHeld = true;
+    try {
+      if (_offlineAi.busy || !await _offlineAi.start() || !_modelHeld) return;
+      await _offlineAi.client.load(_offlineModel);
+      // Closed while it was loading.
+      if (!_modelHeld) await _offlineAi.client.unload(_offlineModel);
+    } catch (_) {
+      // Loaded at the first question instead.
+    }
+  }
+
+  /// Island closed: the model leaves the memory.
+  Future<void> _releaseModel({bool force = false}) async {
+    if (!_modelHeld && !force) return;
+    _modelHeld = false;
+    try {
+      if (await _offlineAi.client.running()) await _offlineAi.client.unload(_offlineModel);
+    } catch (_) {
+      // Ollama frees it by itself after a few minutes.
+    }
+  }
+
+  Future<void> _saveOfflineModel(String model) async {
+    final chosen = model.isEmpty ? kDefaultOllamaModel : model;
+    await widget.prefs.setString('ollama_model', chosen);
+    if (mounted) setState(() {});
+    unawaited(_offlineAi.ensure(chosen));
+  }
+
+  /// At startup, then every hour until it is done.
+  void _installOfflineAi() {
+    if (!_offlineAi.ready) unawaited(_offlineAi.ensure(_offlineModel));
+  }
+
+  /// Agent of Home Assistant's preferred voice assistant, looked up again
+  /// every 10 minutes ('' for the built-in Assist).
+  String? _pipelineAgent;
+  DateTime? _pipelineAgentAt;
+
+  /// The agent chosen in the settings, else Home Assistant's default one.
+  Future<String> _chatAgent() async {
+    if (_haAgent.isNotEmpty) return _haAgent;
+    final at = _pipelineAgentAt;
+    final cached = _pipelineAgent;
+    final fresh = at != null && DateTime.now().difference(at) < const Duration(minutes: 10);
+    if (cached != null && fresh) return cached;
+    try {
+      _pipelineAgent = await HaClient(_haUrl, _haToken).defaultAgent() ?? '';
+      _pipelineAgentAt = DateTime.now();
+    } catch (_) {
+      // Unknown: Home Assistant picks.
+    }
+    final agent = _pipelineAgent ?? '';
+    if (agent != cached) _conversationId = null;
+    return agent;
+  }
+
+  Future<void> _saveAgent(String agent) async {
+    if (agent == _haAgent) return;
+    await widget.prefs.setString('ha_agent', agent);
+    _conversationId = null;
+  }
+
+  void _loadCachedToday() {
+    final cached = widget.prefs.getString('today_cache');
+    if (cached == null) return;
+    try {
+      _today = TodayData.fromJson(jsonDecode(cached));
+    } on FormatException {
+      _today = null;
+    }
+  }
+
+  /// Reads today's data from Home Assistant; keeps the last one if it fails.
+  Future<void> _refreshToday() async {
+    if (!_haConfigured || _todayLoading) return;
+    setState(() => _todayLoading = true);
+    try {
+      final data = await HaClient(_haUrl, _haToken).fetchToday(DateTime.now());
+      _today = data;
+      await widget.prefs.setString('today_cache', jsonEncode(data.toJson()));
+    } catch (_) {
+      // Offline: the cached day stays; the tabs show their own errors.
+    }
+    if (!mounted) return;
+    setState(() => _todayLoading = false);
+  }
+
+  void _loadBrief() {
+    final saved = widget.prefs.getString('brief');
+    if (saved == null) return;
+    try {
+      _brief = Brief.fromJson(jsonDecode(saved));
+    } on FormatException {
+      _brief = null;
+    }
+  }
+
+  /// Today's brief, if there is one.
+  Brief? get _todayBrief {
+    final brief = _brief;
+    return brief != null && brief.day == dayKey(DateTime.now()) ? brief : null;
+  }
+
+  /// Noxo holds an envelope while he has news: an update, an unread brief
+  /// or evening review. (Reminders: [NoxoBrain.reminding].)
+  void _updateCarrying() {
+    final brief = _todayBrief;
+    widget.brain.carrying =
+        _update != null || (brief != null && !brief.read) || (_eveningToday && !_eveningRead);
   }
 
   /// At the first sign of life of the day, Noxo fetches the day and brings
@@ -296,16 +544,6 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     await _refreshMenu();
   }
 
-  String get _todayStatus {
-    if (!_haConfigured) return '';
-    if (_todayLoading) return 'Actualisation…';
-    final today = _today;
-    final since = today == null ? '' : ' — données de ${hhmm(today.fetchedAt)}';
-    final error = _todayError;
-    if (error != null) return '$error$since';
-    return today == null ? '' : 'À jour à ${hhmm(today.fetchedAt)}';
-  }
-
   Future<String?> _saveHaSettings(String url, String token) async {
     final base = normalizeHaUrl(url);
     if (base == null) return 'Adresse invalide.';
@@ -324,10 +562,110 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     return null;
   }
 
-  void _openPanel() {
+  String get _vikunjaUrl => widget.prefs.getString('vikunja_url') ?? '';
+  String get _vikunjaToken => widget.prefs.getString('vikunja_token') ?? '';
+
+  Future<String?> _saveVikunjaSettings(String url, String token) async {
+    final base = normalizeVikunjaUrl(url);
+    if (base == null) return 'Adresse invalide.';
+    final secret = token.trim().isEmpty ? _vikunjaToken : token.trim();
+    if (secret.isEmpty) return 'Il manque le jeton.';
+    try {
+      await VikunjaClient(base, secret).ping();
+    } on VikunjaException catch (e) {
+      return e.message;
+    } catch (_) {
+      return 'Vikunja injoignable à cette adresse.';
+    }
+    await widget.prefs.setString('vikunja_url', base);
+    await widget.prefs.setString('vikunja_token', secret);
+    if (mounted) setState(() {});
+    return null;
+  }
+
+  String get _actualUrl => widget.prefs.getString('actual_url') ?? '';
+  String get _actualKey => widget.prefs.getString('actual_key') ?? '';
+  String get _actualSyncId => widget.prefs.getString('actual_sync_id') ?? '';
+  String get _actualPassword => widget.prefs.getString('actual_password') ?? '';
+
+  ActualClient? get _actual =>
+      _actualUrl.isNotEmpty && _actualKey.isNotEmpty && _actualSyncId.isNotEmpty
+      ? ActualClient(_actualUrl, _actualKey, _actualSyncId, password: _actualPassword)
+      : null;
+
+  Future<String?> _saveActualSettings(
+    String url,
+    String key,
+    String syncId,
+    String password,
+  ) async {
+    final base = normalizeActualUrl(url);
+    if (base == null) return 'Adresse invalide.';
+    final secret = key.trim().isEmpty ? _actualKey : key.trim();
+    if (secret.isEmpty) return 'Il manque la clé d\'API.';
+    final budget = syncId.trim();
+    if (budget.isEmpty) return 'Il manque l\'ID de synchronisation du budget.';
+    final pass = password.isEmpty ? _actualPassword : password;
+    try {
+      await ActualClient(base, secret, budget, password: pass).ping();
+    } on ActualException catch (e) {
+      return e.message;
+    } catch (_) {
+      return 'actual-http-api injoignable à cette adresse.';
+    }
+    await widget.prefs.setString('actual_url', base);
+    await widget.prefs.setString('actual_key', secret);
+    await widget.prefs.setString('actual_sync_id', budget);
+    await widget.prefs.setString('actual_password', pass);
+    if (mounted) setState(() {});
+    return null;
+  }
+
+  /// Kept while Noxo runs, so its access token is reused.
+  late SpotifyClient? _spotify = _makeSpotify();
+
+  SpotifyClient? _makeSpotify() {
+    final id = widget.prefs.getString('spotify_client_id') ?? '';
+    final refresh = widget.prefs.getString('spotify_refresh') ?? '';
+    if (id.isEmpty || refresh.isEmpty) return null;
+    return SpotifyClient(
+      id,
+      refresh,
+      onNewRefreshToken: (token) => widget.prefs.setString('spotify_refresh', token),
+    );
+  }
+
+  Future<String?> _spotifyLogin(String clientId) async {
+    if (clientId.isEmpty) return 'Il manque le Client ID.';
+    try {
+      final refresh = await SpotifyClient.login(clientId);
+      await widget.prefs.setString('spotify_client_id', clientId);
+      await widget.prefs.setString('spotify_refresh', refresh);
+    } on SpotifyException catch (e) {
+      return e.message;
+    } catch (_) {
+      return 'Spotify injoignable.';
+    }
+    if (mounted) setState(() => _spotify = _makeSpotify());
+    // The browser took the focus: the panel comes back to the front.
+    if (_panelOpen) widget.desktop.bringToFront();
+    return null;
+  }
+
+  Future<void> _spotifyLogout() async {
+    await widget.prefs.remove('spotify_refresh');
+    if (mounted) setState(() => _spotify = null);
+  }
+
+  /// [chat]: the owl was called from his island, the panel opens on the chat.
+  void _openPanel({bool chat = false}) {
     if (_panelOpen) return;
     widget.desktop.enterPanel(widget.brain.pos, kPanelSize);
-    setState(() => _panelOpen = true);
+    setState(() {
+      _panelOpen = true;
+      _panelChat = chat;
+    });
+    if (chat) unawaited(_holdModel());
     _watchOutsideClick();
     unawaited(_markBriefRead());
     unawaited(_markEveningRead());
@@ -354,6 +692,7 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     if (!_panelOpen) return;
     widget.desktop.leavePanel(kNoxoWindowSize);
     setState(() => _panelOpen = false);
+    unawaited(_releaseModel());
   }
 
   @override
@@ -372,11 +711,11 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     // Lets the installer that started this Noxo finish before cleaning up.
     _cleanUpdate = Timer(const Duration(seconds: 30), cleanUpdate);
     _briefTimer = Timer.periodic(const Duration(minutes: 1), (_) => _checkBrief());
+    _firstOfflineAi = Timer(const Duration(seconds: 15), _installOfflineAi);
     _lifeTimer = Timer.periodic(const Duration(seconds: 20), (_) => _checkLife());
     _firstLife = Timer(const Duration(seconds: 3), _checkLife);
+    _offlineAiTimer = Timer.periodic(const Duration(hours: 1), (_) => _installOfflineAi());
   }
-
-  Timer? _firstLife;
 
   Timer? _firstToday;
 
@@ -445,47 +784,62 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
   Future<void> _refreshMenu() async {
     final mode = widget.brain.mode;
     final update = _update;
-    await trayManager.setContextMenu(Menu(items: [
-      MenuItem(
-          key: 'title',
-          label: kNoxoBuild > 0 ? 'Noxo — version $kNoxoBuild' : 'Noxo — version locale',
-          disabled: true),
-      MenuItem.separator(),
-      if (update != null) ...[
-        MenuItem(
-            key: 'update_title',
-            label: _installing
-                ? 'Mise à jour en cours…'
-                : 'Noxo apporte une mise à jour (version ${update.build})',
-            disabled: true),
-        if (_updateError != null && !_installing)
-          MenuItem(key: 'update_error', label: _updateError, disabled: true),
-        if (!_installing) MenuItem(key: 'update_accept', label: 'Accepter'),
-        if (!_installing) MenuItem(key: 'update_decline', label: 'Refuser'),
-        MenuItem.separator(),
-      ],
-      MenuItem.checkbox(key: 'sage', label: 'Mode sage', checked: mode == NoxoMode.sage),
-      MenuItem.checkbox(
-          key: 'espiegle', label: 'Mode espiègle', checked: mode == NoxoMode.espiegle),
-      MenuItem.separator(),
-      MenuItem(key: 'pranks', label: 'Bêtises (mode espiègle)', disabled: true),
-      for (final prank in NoxoPrank.values)
-        MenuItem.checkbox(
-            key: 'prank_${prank.name}',
-            label: _prankLabels[prank]!,
-            checked: widget.brain.pranks.contains(prank)),
-      MenuItem.separator(),
-      MenuItem.checkbox(
-          key: 'work', label: 'Nichoir (mode travail)', checked: widget.brain.workMode),
-      MenuItem(key: 'today', label: _openLabel),
-      MenuItem(key: 'recall', label: 'Rappeler Noxo'),
-      MenuItem.checkbox(
-          key: 'startup', label: 'Lancer au démarrage de Windows', checked: _startup),
-      if (update == null)
-        MenuItem(key: 'update_check', label: 'Rechercher une mise à jour'),
-      MenuItem.separator(),
-      MenuItem(key: 'quit', label: 'Quitter'),
-    ]));
+    await trayManager.setContextMenu(
+      Menu(
+        items: [
+          MenuItem(
+            key: 'title',
+            label: kNoxoBuild > 0 ? 'Noxo — version $kNoxoBuild' : 'Noxo — version locale',
+            disabled: true,
+          ),
+          MenuItem.separator(),
+          if (update != null) ...[
+            MenuItem(
+              key: 'update_title',
+              label: _installing
+                  ? 'Mise à jour en cours…'
+                  : 'Noxo apporte une mise à jour (version ${update.build})',
+              disabled: true,
+            ),
+            if (_updateError != null && !_installing)
+              MenuItem(key: 'update_error', label: _updateError, disabled: true),
+            if (!_installing) MenuItem(key: 'update_accept', label: 'Accepter'),
+            if (!_installing) MenuItem(key: 'update_decline', label: 'Refuser'),
+            MenuItem.separator(),
+          ],
+          MenuItem.checkbox(key: 'sage', label: 'Mode sage', checked: mode == NoxoMode.sage),
+          MenuItem.checkbox(
+            key: 'espiegle',
+            label: 'Mode espiègle',
+            checked: mode == NoxoMode.espiegle,
+          ),
+          MenuItem.separator(),
+          MenuItem(key: 'pranks', label: 'Bêtises (mode espiègle)', disabled: true),
+          for (final prank in NoxoPrank.values)
+            MenuItem.checkbox(
+              key: 'prank_${prank.name}',
+              label: _prankLabels[prank]!,
+              checked: widget.brain.pranks.contains(prank),
+            ),
+          MenuItem.separator(),
+          MenuItem.checkbox(
+            key: 'work',
+            label: 'Nichoir (mode travail)',
+            checked: widget.brain.workMode,
+          ),
+          MenuItem(key: 'today', label: _openLabel),
+          MenuItem(key: 'recall', label: 'Rappeler Noxo'),
+          MenuItem.checkbox(
+            key: 'startup',
+            label: 'Lancer au démarrage de Windows',
+            checked: _startup,
+          ),
+          if (update == null) MenuItem(key: 'update_check', label: 'Rechercher une mise à jour'),
+          MenuItem.separator(),
+          MenuItem(key: 'quit', label: 'Quitter'),
+        ],
+      ),
+    );
   }
 
   /// "Ouvrir Noxo", with what is waiting.
@@ -563,15 +917,20 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     }
   }
 
+  Timer? _firstOfflineAi;
+
   @override
   void dispose() {
+    _firstOfflineAi?.cancel();
+    _lifeTimer?.cancel();
+    _firstLife?.cancel();
+    _offlineAiTimer?.cancel();
+    _offlineAi.dispose();
     _firstCheck?.cancel();
     _dailyCheck?.cancel();
     _todayTimer?.cancel();
     _firstToday?.cancel();
     _briefTimer?.cancel();
-    _lifeTimer?.cancel();
-    _firstLife?.cancel();
     _cleanUpdate?.cancel();
     _outsideClick?.cancel();
     trayManager.removeListener(this);
@@ -593,22 +952,52 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
         body: _panelOpen
             ? TodayPanel(
                 now: DateTime.now(),
-                life: widget.life,
                 data: _today,
                 brief: _todayBrief,
-                showEvening: _eveningToday,
-                status: _todayStatus,
                 configured: _haConfigured,
                 haUrl: _haUrl,
+                client: _haConfigured ? HaClient(_haUrl, _haToken) : null,
+                vikunjaUrl: _vikunjaUrl,
+                vikunja: _vikunjaUrl.isNotEmpty && _vikunjaToken.isNotEmpty
+                    ? VikunjaClient(_vikunjaUrl, _vikunjaToken)
+                    : null,
+                onSaveVikunja: _saveVikunjaSettings,
+                spotify: _spotify,
+                spotifyClientId: widget.prefs.getString('spotify_client_id') ?? '',
+                onSpotifyLogin: _spotifyLogin,
+                onSpotifyLogout: _spotifyLogout,
+                actualUrl: _actualUrl,
+                actualSyncId: _actualSyncId,
+                actual: _actual,
+                onSaveActual: _saveActualSettings,
                 onRefresh: _refreshToday,
                 onClose: _closePanel,
                 onSaveSettings: _saveHaSettings,
+                memory: _panelMemory,
+                startInChat: _panelChat,
+                messages: List.unmodifiable(_chat),
+                thinking: _thinking,
+                partial: _partial,
+                onSend: _sendChat,
+                haAgent: _haAgent,
+                onSaveAgent: _saveAgent,
+                offlineAi: _offlineAi,
+                offlineModel: _offlineModel,
+                onSaveOfflineModel: _saveOfflineModel,
+                offlineFirst: _offlineFirst,
+                life: widget.life,
+                showEvening: _eveningToday,
+                startInTasks: _reminderCount > 0 || (_eveningToday && !_eveningRead),
+                notifyService: _notifyService,
+                onSaveNotify: _saveNotify,
+                onOfflineFirst: _saveOfflineFirst,
               )
             : NoxoView(
                 brain: widget.brain,
                 desktop: widget.desktop,
                 onMouseOver: (over) => widget.desktop.setClickThrough(!over),
                 onDoubleClick: _openPanel,
+                onCall: () => _openPanel(chat: true),
                 onToggleNest: _toggleNest,
                 onNestMoved: () {
                   widget.prefs.setDouble('nest_x', widget.brain.nestX);
@@ -617,5 +1006,35 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
               ),
       ),
     );
+  }
+}
+
+/// Settings saved under the old name "Nox" (tokens, servers…) are copied to
+/// Noxo's folder the first time Noxo starts.
+void _keepNoxSettings() {
+  final appData = Platform.environment['APPDATA'];
+  if (!Platform.isWindows || appData == null) return;
+  const file = 'shared_preferences.json';
+  final now = File('$appData\\fr.noxo\\noxo\\$file');
+  final before = File('$appData\\fr.nox\\nox\\$file');
+  try {
+    if (now.existsSync() || !before.existsSync()) return;
+    now.parent.createSync(recursive: true);
+    before.copySync(now.path);
+  } on FileSystemException {
+    // Noxo starts with fresh settings.
+  }
+}
+
+/// Replaces the old "Nox" launch at Windows startup by Noxo's.
+Future<void> _moveNoxStartup() async {
+  try {
+    if (!Platform.isWindows || !hasStartupEntry('Nox')) return;
+    launchAtStartup.setup(appName: 'Nox', appPath: Platform.resolvedExecutable);
+    await launchAtStartup.disable();
+    launchAtStartup.setup(appName: 'Noxo', appPath: Platform.resolvedExecutable);
+    await launchAtStartup.enable();
+  } catch (_) {
+    // Left as it is: can be set again from the menu.
   }
 }

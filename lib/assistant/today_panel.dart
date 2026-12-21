@@ -1,74 +1,434 @@
 import 'package:flutter/material.dart';
 
+import 'actual_client.dart';
+import 'brief.dart';
+import 'chat.dart';
+import 'chat_view.dart';
+import 'ollama.dart';
+import 'reminders_view.dart';
+import 'ha_client.dart';
+import 'panel_style.dart';
+import 'panel_tabs.dart';
+import 'spotify.dart';
+import 'spotify_client.dart';
+import 'today.dart';
+import 'vikunja_client.dart';
 import '../life/life_controller.dart';
 import '../life/life_views.dart';
-import 'brief.dart';
-import 'panel_theme.dart';
-import 'today.dart';
 
 /// Size of the panel window, in logical pixels.
-const kPanelSize = Size(400, 600);
+const kPanelSize = Size(420, 600);
 
-/// Tabs of the panel.
-enum PanelTab { today, tasks, projects }
+const _background = panelBackground;
+const _text = panelText;
+const _muted = panelMuted;
+const _accent = panelAccent;
 
-/// Noxo's panel: the day (brief, reminders, agenda, tasks, evening review),
-/// all the tasks, the projects, and the Home Assistant settings.
+/// Saves an address and a token (an empty token keeps the saved one).
+/// Returns an error message, or null when the connection works.
+typedef SaveServer = Future<String?> Function(String url, String token);
+
+/// Saves the actual-http-api address, its key, the budget's sync ID and its
+/// encryption password (empty key or password keep the saved ones).
+typedef SaveActual = Future<String?> Function(
+  String url,
+  String key,
+  String syncId,
+  String password,
+);
+
+/// The assistant panel, in tabs: chat, project tracking (Vikunja), music,
+/// home devices and the week's agenda (Home Assistant), Noxo's own tasks and
+/// projects, the budget (Actual); plus the forms to connect to them.
 class TodayPanel extends StatefulWidget {
   const TodayPanel({
     super.key,
     required this.now,
-    required this.life,
     required this.data,
     this.brief,
-    required this.showEvening,
-    required this.status,
     required this.configured,
     required this.haUrl,
+    this.client,
+    this.vikunjaUrl = '',
+    this.vikunja,
+    this.spotify,
+    this.spotifyClientId = '',
+    this.actualUrl = '',
+    this.actualSyncId = '',
+    this.actual,
+    this.onSaveActual,
+    required this.onSpotifyLogin,
+    required this.onSpotifyLogout,
     required this.onRefresh,
     required this.onClose,
     required this.onSaveSettings,
+    required this.onSaveVikunja,
+    this.startInChat = false,
+    this.messages = const [],
+    this.thinking = false,
+    this.partial = '',
+    this.onSend,
+    this.haAgent = '',
+    this.onSaveAgent,
+    this.offlineAi,
+    this.offlineModel = kDefaultOllamaModel,
+    this.onSaveOfflineModel,
+    this.offlineFirst = false,
+    this.life,
+    this.showEvening = false,
+    this.startInTasks = false,
+    this.notifyService = '',
+    this.onSaveNotify,
+    this.onOfflineFirst,
+    this.memory,
   });
 
   final DateTime now;
 
-  /// Noxo's own tasks and projects.
-  final LifeController life;
-
-  /// Last data fetched from Home Assistant (possibly the offline cache).
+  /// Last data fetched (possibly from the offline cache), or null.
   final TodayData? data;
 
   /// Today's brief, if Noxo has brought one.
   final Brief? brief;
 
-  /// Whether the evening review is shown (from the evening on).
-  final bool showEvening;
-
-  /// One line about freshness: "À jour à 09:12", "Hors ligne…".
-  final String status;
-
   /// Whether a Home Assistant address and token are saved.
   final bool configured;
   final String haUrl;
 
+  /// Connection to Home Assistant, when configured.
+  final HaClient? client;
+
+  final String vikunjaUrl;
+
+  /// Connection to Vikunja, when configured.
+  final VikunjaClient? vikunja;
+
+  /// Connection to Spotify, when logged in.
+  final SpotifyClient? spotify;
+  final String spotifyClientId;
+
+  final String actualUrl;
+  final String actualSyncId;
+
+  /// Connection to Actual Budget (through actual-http-api), when configured.
+  final ActualClient? actual;
+  final SaveActual? onSaveActual;
+
+  /// Logs in to Spotify with this Client ID; returns an error message or null.
+  final Future<String?> Function(String clientId) onSpotifyLogin;
+  final VoidCallback onSpotifyLogout;
+
   final VoidCallback onRefresh;
   final VoidCallback onClose;
+  final SaveServer onSaveSettings;
+  final SaveServer onSaveVikunja;
 
-  /// Saves the address and token (an empty token keeps the saved one).
-  /// Returns an error message, or null when the connection works.
-  final Future<String?> Function(String url, String token) onSaveSettings;
+  /// Opens on the chat (the owl called from his island).
+  final bool startInChat;
+
+  final List<ChatMessage> messages;
+
+  /// Waiting for the owl's answer.
+  final bool thinking;
+
+  /// The answer as it is being written (PC AI).
+  final String partial;
+  final void Function(String text)? onSend;
+
+  /// Conversation agent entity, empty for Home Assistant's built-in one.
+  final String haAgent;
+  final void Function(String agent)? onSaveAgent;
+
+  /// The offline AI on this PC (Ollama), used when Home Assistant is away.
+  final OllamaSetup? offlineAi;
+  final String offlineModel;
+  final void Function(String model)? onSaveOfflineModel;
+
+  /// Noxo's own tasks and projects ("Tâches" and "Projets" tabs); the
+  /// reminders whose time has come are shown on top.
+  final LifeController? life;
+
+  /// Whether the evening review is shown (from the evening on).
+  final bool showEvening;
+
+  /// Opens on the "Tâches" tab (a reminder or the evening review waits).
+  final bool startInTasks;
+
+  /// Phone notification service of Home Assistant for the reminders.
+  final String notifyService;
+  final void Function(String service)? onSaveNotify;
+
+  /// The PC's AI answers first, even when Home Assistant is reachable.
+  final bool offlineFirst;
+  final void Function(bool value)? onOfflineFirst;
+
+  /// Folded sections and chosen dashboard; kept in memory only when null.
+  final PanelMemory? memory;
 
   @override
   State<TodayPanel> createState() => _TodayPanelState();
 }
 
 class _TodayPanelState extends State<TodayPanel> {
+  late final PanelMemory _memory = widget.memory ?? PanelMemory();
+  // Tasks and projects work without any server: the panel opens on them.
   bool _settings = false;
-  PanelTab _tab = PanelTab.today;
-  late final _url = TextEditingController(text: widget.haUrl);
+
+  /// Bumped by "Actualiser": rebuilds the live tabs, which reload.
+  int _reload = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(6),
+      child: Material(
+        color: _background,
+        borderRadius: BorderRadius.circular(18),
+        clipBehavior: Clip.antiAlias,
+        child: DefaultTextStyle(
+          style: const TextStyle(color: _text, fontSize: 14),
+          child: DefaultTabController(
+            length: 8,
+            initialIndex: widget.startInChat ? 0 : (widget.startInTasks ? 5 : 1),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _header(),
+                if (widget.life case final life?)
+                  ListenableBuilder(
+                    listenable: life,
+                    builder: (context, _) => Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: ReminderCards(life: life),
+                    ),
+                  ),
+                if (!_settings) _tabBar(),
+                Expanded(child: _settings ? _settingsForms() : _tabs()),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _header() {
+    final weather = widget.data?.weather;
+    final subtitle = [
+      frenchDate(widget.now),
+      if (!_settings && weather != null && isFromToday(widget.data!, widget.now))
+        weatherLabel(weather),
+    ].join(' · ');
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 12, 6, 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _settings ? 'Réglages' : 'Noxo',
+                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                ),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: _muted),
+                ),
+              ],
+            ),
+          ),
+          if (!_settings)
+            _HeaderButton(
+              label: 'Actualiser',
+              onTap: () {
+                setState(() => _reload++);
+                widget.onRefresh();
+              },
+            ),
+          _HeaderButton(
+            label: _settings ? 'Retour' : 'Réglages',
+            onTap: () => setState(() => _settings = !_settings),
+          ),
+          _HeaderButton(label: 'Fermer', onTap: widget.onClose),
+        ],
+      ),
+    );
+  }
+
+  Widget _tabBar() {
+    Tab tab(IconData icon, String label) => Tab(
+      height: 50,
+      iconMargin: const EdgeInsets.only(bottom: 2),
+      icon: Icon(icon, size: 20),
+      // Eight tabs share 420 px: a label never wraps onto a second line.
+      child: Text(
+        label,
+        maxLines: 1,
+        softWrap: false,
+        overflow: TextOverflow.fade,
+        style: const TextStyle(fontSize: 11),
+      ),
+    );
+    return TabBar(
+      labelColor: _accent,
+      unselectedLabelColor: _muted,
+      indicatorColor: _accent,
+      dividerColor: Colors.transparent,
+      labelPadding: EdgeInsets.zero,
+      tabs: [
+        tab(Icons.chat_bubble_outline_rounded, 'Discuter'),
+        tab(Icons.track_changes_rounded, 'Suivi'),
+        tab(Icons.music_note_rounded, 'Musique'),
+        tab(Icons.home_outlined, 'Maison'),
+        tab(Icons.calendar_month_outlined, 'Agenda'),
+        tab(Icons.checklist_rounded, 'Tâches'),
+        tab(Icons.flag_outlined, 'Projets'),
+        tab(Icons.account_balance_wallet_outlined, 'Budget'),
+      ],
+    );
+  }
+
+  Widget _tabs() {
+    Widget missing(String what) => Padding(
+      padding: const EdgeInsets.all(18),
+      child: PanelNote('Noxo n\'est pas encore relié à $what. Ouvre « Réglages ».'),
+    );
+    Widget keyed(Widget child) => KeyedSubtree(key: ValueKey(_reload), child: child);
+    final client = widget.client;
+    Widget live(Widget Function(HaClient client) build) =>
+        client == null ? missing('Home Assistant') : keyed(build(client));
+    final vikunja = widget.vikunja;
+    return TabBarView(
+      children: [
+        widget.onSend == null
+            ? missing('Home Assistant')
+            : ChatTab(
+                messages: widget.messages,
+                thinking: widget.thinking,
+                partial: widget.partial,
+                onSend: widget.onSend!,
+              ),
+        vikunja == null ? missing('Vikunja') : keyed(TrackingTab(client: vikunja)),
+        client == null && widget.spotify == null
+            ? missing('Home Assistant ni à Spotify')
+            : keyed(MusicTab(client: client, spotify: widget.spotify)),
+        live((c) => HomeTab(client: c, memory: _memory)),
+        live((c) => AgendaTab(client: c, memory: _memory, now: widget.now, brief: widget.brief)),
+        if (widget.life case final life?) ...[
+          ListenableBuilder(
+            listenable: life,
+            builder: (context, _) => TasksView(
+              life: life,
+              header: [if (widget.showEvening) EveningCard(life: life)],
+            ),
+          ),
+          ListenableBuilder(
+            listenable: life,
+            builder: (context, _) => ProjectsView(life: life),
+          ),
+        ] else ...[
+          missing('ses tâches'),
+          missing('ses projets'),
+        ],
+        widget.actual == null
+            ? missing('Actual Budget')
+            : keyed(BudgetTab(client: widget.actual!, memory: _memory, now: widget.now)),
+      ],
+    );
+  }
+
+  Widget _settingsForms() {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 18),
+      children: [
+        _ServerForm(
+          title: 'Home Assistant',
+          intro:
+              'Adresse de ton Home Assistant et jeton d\'accès longue durée '
+              '(profil utilisateur → Sécurité → Jetons d\'accès longue durée). '
+              'Le jeton reste sur ce PC.',
+          url: widget.haUrl,
+          hint: 'https://ha.exemple.fr',
+          configured: widget.configured,
+          onSave: widget.onSaveSettings,
+        ),
+        if ((widget.client, widget.onSaveAgent) case (final client?, final onSave?))
+          AgentForm(client: client, agent: widget.haAgent, onSave: onSave),
+        if ((widget.client, widget.onSaveNotify) case (final client?, final onSave?))
+          PhoneNotifyForm(
+            loadServices: client.notifyServices,
+            service: widget.notifyService,
+            onSave: onSave,
+          ),
+        if ((widget.offlineAi, widget.onSaveOfflineModel) case (final ai?, final onSave?))
+          OfflineAiForm(
+            setup: ai,
+            model: widget.offlineModel,
+            onSave: onSave,
+            first: widget.offlineFirst,
+            onFirst: widget.onOfflineFirst,
+          ),
+        _ServerForm(
+          title: 'Vikunja',
+          intro:
+              'Adresse de ton Vikunja et jeton d\'API (Paramètres → Jetons d\'API, '
+              'droits de lecture sur les projets et les tâches). Les tâches d\'une '
+              'colonne Kanban « En cours » ou avec l\'étiquette « En cours » sont '
+              'suivies ; le projet « Claude » regroupe les tâches de Claude.',
+          url: widget.vikunjaUrl,
+          hint: 'http://vikunja.local:3456',
+          configured: widget.vikunja != null,
+          onSave: widget.onSaveVikunja,
+        ),
+        _SpotifyForm(
+          clientId: widget.spotifyClientId,
+          connected: widget.spotify != null,
+          onLogin: widget.onSpotifyLogin,
+          onLogout: widget.onSpotifyLogout,
+        ),
+        if (widget.onSaveActual case final onSave?)
+          _ActualForm(
+            url: widget.actualUrl,
+            syncId: widget.actualSyncId,
+            configured: widget.actual != null,
+            onSave: onSave,
+          ),
+      ],
+    );
+  }
+}
+
+/// Address and token of one server, with a "test and save" button.
+class _ServerForm extends StatefulWidget {
+  const _ServerForm({
+    required this.title,
+    required this.intro,
+    required this.url,
+    required this.hint,
+    required this.configured,
+    required this.onSave,
+  });
+
+  final String title;
+  final String intro;
+  final String url;
+  final String hint;
+  final bool configured;
+  final SaveServer onSave;
+
+  @override
+  State<_ServerForm> createState() => _ServerFormState();
+}
+
+class _ServerFormState extends State<_ServerForm> {
+  late final _url = TextEditingController(text: widget.url);
   final _token = TextEditingController();
   bool _saving = false;
   String? _error;
+  bool _saved = false;
 
   @override
   void dispose() {
@@ -81,192 +441,31 @@ class _TodayPanelState extends State<TodayPanel> {
     setState(() {
       _saving = true;
       _error = null;
+      _saved = false;
     });
-    final error = await widget.onSaveSettings(_url.text, _token.text);
+    final error = await widget.onSave(_url.text, _token.text);
     if (!mounted) return;
     setState(() {
       _saving = false;
       _error = error;
-      if (error == null) {
-        _token.clear();
-        _settings = false;
-      }
+      _saved = error == null;
+      if (error == null) _token.clear();
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.all(6),
-      child: Material(
-        color: kPanelBackground,
-        borderRadius: BorderRadius.circular(18),
-        clipBehavior: Clip.antiAlias,
-        child: DefaultTextStyle(
-          style: const TextStyle(color: kPanelText, fontSize: 14),
-          child: ListenableBuilder(
-            listenable: widget.life,
-            builder: (context, _) => Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _header(),
-                if (!_settings) _tabs(),
-                Expanded(
-                  child: _settings
-                      ? _settingsForm()
-                      : switch (_tab) {
-                          PanelTab.today => _today(),
-                          PanelTab.tasks => TasksView(life: widget.life),
-                          PanelTab.projects => ProjectsView(life: widget.life),
-                        },
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _header() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 12, 6, 2),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  _settings ? 'Home Assistant' : 'Noxo',
-                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
-                ),
-                Text(frenchDate(widget.now), style: const TextStyle(color: kPanelMuted)),
-              ],
-            ),
-          ),
-          if (!_settings && widget.configured && _tab == PanelTab.today)
-            PanelButton(label: 'Actualiser', onTap: widget.onRefresh),
-          PanelButton(
-            label: _settings ? 'Retour' : 'Réglages',
-            onTap: () => setState(() => _settings = !_settings),
-          ),
-          PanelButton(label: 'Fermer', onTap: widget.onClose),
-        ],
-      ),
-    );
-  }
-
-  Widget _tabs() {
-    final now = widget.life.now;
-    final pending = widget.life.store.overdue(now).length + widget.life.store.dueToday(now).length;
-    final labels = {
-      PanelTab.today: "Aujourd'hui",
-      PanelTab.tasks: pending > 0 ? 'Tâches ($pending)' : 'Tâches',
-      PanelTab.projects: 'Projets',
-    };
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-      child: Row(
-        children: [
-          for (final tab in PanelTab.values)
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: Material(
-                  color: _tab == tab ? kPanelCard : Colors.transparent,
-                  borderRadius: BorderRadius.circular(8),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(8),
-                    onTap: () => setState(() => _tab = tab),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 7),
-                      child: Text(
-                        labels[tab]!,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: _tab == tab ? kPanelAccent : kPanelMuted,
-                          fontWeight: _tab == tab ? FontWeight.w700 : FontWeight.w500,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _today() {
-    final data = widget.data;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+    return PanelSection(
+      title: widget.title,
       children: [
-        if (widget.status.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(left: 4, bottom: 8),
-            child: Text(widget.status, style: const TextStyle(color: kPanelMuted, fontSize: 12)),
-          ),
-        ReminderCards(life: widget.life),
-        if (widget.showEvening) EveningCard(life: widget.life),
-        if (widget.brief case final brief? when !widget.showEvening)
-          PanelSection(
-            title: 'Brief',
-            children: [
-              Text(brief.text, style: const TextStyle(height: 1.4)),
-              if (brief.byAi)
-                const Padding(
-                  padding: EdgeInsets.only(top: 6),
-                  child: Text(
-                    'Rédigé par l\'IA de Home Assistant',
-                    style: TextStyle(color: kPanelMuted, fontSize: 11),
-                  ),
-                ),
-            ],
-          ),
-        TodayTasks(life: widget.life),
-        ProjectsDigest(life: widget.life, onOpen: () => setState(() => _tab = PanelTab.projects)),
-        if (widget.configured && data != null) ...[
-          if (data.weather != null)
-            PanelSection(title: 'Météo', children: [Text(weatherLabel(data.weather!))]),
-          PanelSection(
-            title: 'Agenda',
-            children: [
-              if (data.events.isEmpty)
-                const Text('Rien de prévu.', style: TextStyle(color: kPanelMuted)),
-              for (final e in data.events) _EventRow(event: e),
-            ],
-          ),
-        ],
-      ],
-    );
-  }
-
-  Widget _settingsForm() {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(18, 8, 18, 18),
-      children: [
-        const Text(
-          'Facultatif : relier Noxo à Home Assistant pour l\'agenda, la météo et '
-          'l\'IA du brief. Les tâches et projets restent dans Noxo. '
-          'Adresse de ton Home Assistant et jeton d\'accès longue durée '
-          '(profil utilisateur → Sécurité → Jetons d\'accès longue durée). '
-          'Le jeton reste sur ce PC.',
-          style: TextStyle(color: kPanelMuted),
-        ),
-        const SizedBox(height: 14),
+        Text(widget.intro, style: const TextStyle(color: _muted, fontSize: 13)),
+        const SizedBox(height: 8),
         TextField(
           controller: _url,
           enabled: !_saving,
-          decoration: const InputDecoration(
-            labelText: 'Adresse',
-            hintText: 'https://ha.exemple.fr',
-          ),
+          decoration: InputDecoration(labelText: 'Adresse', hintText: widget.hint),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
         TextField(
           controller: _token,
           enabled: !_saving,
@@ -276,43 +475,265 @@ class _TodayPanelState extends State<TodayPanel> {
             hintText: widget.configured ? 'Laisser vide pour garder le jeton actuel' : null,
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
         if (_error != null)
           Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Text(_error!, style: const TextStyle(color: kPanelDanger)),
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text(_error!, style: const TextStyle(color: panelError)),
           ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: FilledButton(
-            onPressed: _saving ? null : _save,
-            child: Text(_saving ? 'Test en cours…' : 'Tester et enregistrer'),
-          ),
+        Row(
+          children: [
+            FilledButton(
+              onPressed: _saving ? null : _save,
+              child: Text(_saving ? 'Test en cours…' : 'Tester et enregistrer'),
+            ),
+            if (_saved)
+              const Padding(
+                padding: EdgeInsets.only(left: 10),
+                child: Text('Connecté', style: TextStyle(color: _accent)),
+              ),
+          ],
         ),
       ],
     );
   }
 }
 
-class _EventRow extends StatelessWidget {
-  const _EventRow({required this.event});
+/// Address and key of actual-http-api, and which budget to read.
+class _ActualForm extends StatefulWidget {
+  const _ActualForm({
+    required this.url,
+    required this.syncId,
+    required this.configured,
+    required this.onSave,
+  });
 
-  final AgendaEvent event;
+  final String url;
+  final String syncId;
+  final bool configured;
+  final SaveActual onSave;
+
+  @override
+  State<_ActualForm> createState() => _ActualFormState();
+}
+
+class _ActualFormState extends State<_ActualForm> {
+  late final _url = TextEditingController(text: widget.url);
+  late final _syncId = TextEditingController(text: widget.syncId);
+  final _key = TextEditingController();
+  final _password = TextEditingController();
+  bool _saving = false;
+  String? _error;
+  bool _saved = false;
+
+  @override
+  void dispose() {
+    _url.dispose();
+    _syncId.dispose();
+    _key.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    setState(() {
+      _saving = true;
+      _error = null;
+      _saved = false;
+    });
+    final error = await widget.onSave(_url.text, _key.text, _syncId.text, _password.text);
+    if (!mounted) return;
+    setState(() {
+      _saving = false;
+      _error = error;
+      _saved = error == null;
+      if (error == null) {
+        _key.clear();
+        _password.clear();
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 112,
-            child: Text(eventTime(event), style: const TextStyle(color: kPanelMuted)),
+    final keep = widget.configured ? 'Laisser vide pour garder l\'actuel' : null;
+    return PanelSection(
+      title: 'Actual Budget',
+      children: [
+        const Text(
+          'Noxo passe par actual-http-api (conteneur jhonderson/actual-http-api, '
+          'port 5007) installé à côté de ton serveur Actual. Indique son adresse, '
+          'sa clé (API_KEY) et l\'ID de synchronisation du budget (Actual → '
+          'Paramètres → Avancé). La clé reste sur ce PC.',
+          style: TextStyle(color: _muted, fontSize: 13),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _url,
+          enabled: !_saving,
+          decoration: const InputDecoration(
+            labelText: 'Adresse',
+            hintText: 'http://actual.local:5007',
           ),
-          Expanded(child: Text(event.title)),
-        ],
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _key,
+          enabled: !_saving,
+          obscureText: true,
+          decoration: InputDecoration(labelText: 'Clé d\'API', hintText: keep),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _syncId,
+          enabled: !_saving,
+          decoration: const InputDecoration(labelText: 'ID de synchronisation du budget'),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _password,
+          enabled: !_saving,
+          obscureText: true,
+          decoration: InputDecoration(
+            labelText: 'Mot de passe de chiffrement (si le budget est chiffré)',
+            hintText: keep,
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text(_error!, style: const TextStyle(color: panelError)),
+          ),
+        Row(
+          children: [
+            FilledButton(
+              onPressed: _saving ? null : _save,
+              child: Text(_saving ? 'Test en cours…' : 'Tester et enregistrer'),
+            ),
+            if (_saved)
+              const Padding(
+                padding: EdgeInsets.only(left: 10),
+                child: Text('Connecté', style: TextStyle(color: _accent)),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// Client ID of the user's Spotify app and the login button.
+class _SpotifyForm extends StatefulWidget {
+  const _SpotifyForm({
+    required this.clientId,
+    required this.connected,
+    required this.onLogin,
+    required this.onLogout,
+  });
+
+  final String clientId;
+  final bool connected;
+  final Future<String?> Function(String clientId) onLogin;
+  final VoidCallback onLogout;
+
+  @override
+  State<_SpotifyForm> createState() => _SpotifyFormState();
+}
+
+class _SpotifyFormState extends State<_SpotifyForm> {
+  late final _clientId = TextEditingController(text: widget.clientId);
+  bool _waiting = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _clientId.dispose();
+    super.dispose();
+  }
+
+  Future<void> _login() async {
+    setState(() {
+      _waiting = true;
+      _error = null;
+    });
+    final error = await widget.onLogin(_clientId.text.trim());
+    if (!mounted) return;
+    setState(() {
+      _waiting = false;
+      _error = error;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PanelSection(
+      title: 'Spotify',
+      children: [
+        const SelectableText(
+          'Crée une app gratuite sur developer.spotify.com/dashboard (API : Web API), '
+          'ajoute l\'adresse de redirection $kSpotifyRedirect, puis colle son Client ID '
+          'ici. La connexion s\'ouvre dans ton navigateur. Premium est nécessaire pour '
+          'piloter la lecture.',
+          style: TextStyle(color: _muted, fontSize: 13),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _clientId,
+          enabled: !_waiting,
+          decoration: const InputDecoration(labelText: 'Client ID'),
+        ),
+        const SizedBox(height: 12),
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text(_error!, style: const TextStyle(color: panelError)),
+          ),
+        Row(
+          children: [
+            FilledButton(
+              onPressed: _waiting ? null : _login,
+              child: Text(
+                _waiting
+                    ? 'En attente du navigateur…'
+                    : widget.connected
+                    ? 'Se reconnecter'
+                    : 'Se connecter à Spotify',
+              ),
+            ),
+            if (widget.connected && !_waiting) ...[
+              const SizedBox(width: 6),
+              TextButton(onPressed: widget.onLogout, child: const Text('Déconnecter')),
+            ],
+          ],
+        ),
+        if (widget.connected && !_waiting)
+          const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Text('Connecté', style: TextStyle(color: _accent)),
+          ),
+      ],
+    );
+  }
+}
+
+class _HeaderButton extends StatelessWidget {
+  const _HeaderButton({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextButton(
+      onPressed: onTap,
+      style: TextButton.styleFrom(
+        foregroundColor: _accent,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        minimumSize: const Size(0, 36),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
+      child: Text(label),
     );
   }
 }

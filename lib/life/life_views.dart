@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../assistant/panel_theme.dart';
+import '../assistant/panel_style.dart';
 import 'life_controller.dart';
 import 'parse.dart';
 import 'review.dart';
@@ -75,15 +75,15 @@ class _QuickAddState extends State<QuickAdd> {
             decoration: InputDecoration(
               isDense: true,
               hintText: widget.hint ?? 'Ajouter : « Appeler le garage demain 9h »',
-              hintStyle: const TextStyle(color: kPanelMuted, fontSize: 13),
+              hintStyle: const TextStyle(color: panelMuted, fontSize: 13),
               filled: true,
-              fillColor: kPanelCard,
+              fillColor: panelCard,
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(10),
                 borderSide: BorderSide.none,
               ),
               suffixIcon: IconButton(
-                icon: const Icon(Icons.add, color: kPanelAccent, size: 20),
+                icon: const Icon(Icons.add, color: panelAccent, size: 20),
                 onPressed: _submit,
                 tooltip: 'Ajouter',
               ),
@@ -94,7 +94,7 @@ class _QuickAddState extends State<QuickAdd> {
               padding: const EdgeInsets.only(left: 6, top: 4),
               child: Text(
                 'Compris : $understood',
-                style: const TextStyle(color: kPanelMuted, fontSize: 11),
+                style: const TextStyle(color: panelMuted, fontSize: 11),
               ),
             ),
         ],
@@ -146,7 +146,7 @@ class TaskTile extends StatelessWidget {
               child: Icon(
                 done ? Icons.check_circle : Icons.radio_button_unchecked,
                 size: 20,
-                color: done ? kPanelAccent : kPanelMuted,
+                color: done ? panelAccent : panelMuted,
               ),
             ),
           ),
@@ -161,13 +161,13 @@ class TaskTile extends StatelessWidget {
                     task.title,
                     style: TextStyle(
                       decoration: done ? TextDecoration.lineThrough : null,
-                      color: done ? kPanelMuted : kPanelText,
+                      color: done ? panelMuted : panelText,
                     ),
                   ),
                   if (sub.isNotEmpty)
                     Text(
                       sub,
-                      style: TextStyle(color: late ? kPanelDanger : kPanelMuted, fontSize: 11),
+                      style: TextStyle(color: late ? panelError : panelMuted, fontSize: 11),
                     ),
                 ],
               ),
@@ -179,7 +179,7 @@ class TaskTile extends StatelessWidget {
           ],
           PopupMenuButton<String>(
             tooltip: 'Plus',
-            icon: const Icon(Icons.more_horiz, size: 18, color: kPanelMuted),
+            icon: const Icon(Icons.more_horiz, size: 18, color: panelMuted),
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(),
             onSelected: (v) {
@@ -229,7 +229,7 @@ class _Tiny extends StatelessWidget {
     onTap: onTap,
     child: Padding(
       padding: const EdgeInsets.all(2),
-      child: Icon(icon, size: 18, color: kPanelMuted),
+      child: Icon(icon, size: 18, color: panelMuted),
     ),
   );
 }
@@ -245,7 +245,7 @@ Future<String?> askText(
   return showDialog<String>(
     context: context,
     builder: (context) => AlertDialog(
-      backgroundColor: kPanelBackground,
+      backgroundColor: panelBackground,
       title: Text(title, style: const TextStyle(fontSize: 18)),
       content: TextField(
         controller: text,
@@ -280,9 +280,9 @@ class ReminderCards extends StatelessWidget {
             margin: const EdgeInsets.only(bottom: 10),
             padding: const EdgeInsets.fromLTRB(14, 10, 8, 6),
             decoration: BoxDecoration(
-              color: kPanelCard,
+              color: panelCard,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: kPanelAccent, width: 1.5),
+              border: Border.all(color: panelAccent, width: 1.5),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -290,7 +290,7 @@ class ReminderCards extends StatelessWidget {
                 Text(
                   "C'EST L'HEURE · ${timeLabel(t.minutes ?? 0)}",
                   style: const TextStyle(
-                    color: kPanelAccent,
+                    color: panelAccent,
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
                     letterSpacing: 1,
@@ -358,7 +358,7 @@ class TodayTasks extends StatelessWidget {
       trailing: done > 0
           ? Text(
               '$done faite${done > 1 ? 's' : ''}',
-              style: const TextStyle(color: kPanelMuted, fontSize: 11),
+              style: const TextStyle(color: panelMuted, fontSize: 11),
             )
           : null,
       children: [
@@ -366,7 +366,7 @@ class TodayTasks extends StatelessWidget {
         if (late.isEmpty && today.isEmpty)
           Text(
             done > 0 ? 'Tout est fait. Bravo !' : 'Rien de prévu.',
-            style: const TextStyle(color: kPanelMuted),
+            style: const TextStyle(color: panelMuted),
           ),
         for (final t in late) TaskTile(life: life, task: t),
         for (final t in today) TaskTile(life: life, task: t),
@@ -395,7 +395,7 @@ class ProjectsDigest extends StatelessWidget {
         for (final n in notes)
           Padding(
             padding: const EdgeInsets.only(top: 6),
-            child: Text(n, style: const TextStyle(color: kPanelMuted, fontSize: 12)),
+            child: Text(n, style: const TextStyle(color: panelMuted, fontSize: 12)),
           ),
       ],
     );
@@ -423,8 +423,8 @@ class _ProgressLine extends StatelessWidget {
               child: LinearProgressIndicator(
                 value: progress.ratio,
                 minHeight: 6,
-                backgroundColor: kPanelBackground,
-                color: kPanelAccent,
+                backgroundColor: panelBackground,
+                color: panelAccent,
               ),
             ),
           ),
@@ -433,7 +433,7 @@ class _ProgressLine extends StatelessWidget {
             child: Text(
               '${progress.percent} %',
               textAlign: TextAlign.right,
-              style: const TextStyle(color: kPanelMuted, fontSize: 12),
+              style: const TextStyle(color: panelMuted, fontSize: 12),
             ),
           ),
         ],
@@ -444,9 +444,12 @@ class _ProgressLine extends StatelessWidget {
 
 /// The "Tâches" tab: everything to do, by date.
 class TasksView extends StatelessWidget {
-  const TasksView({super.key, required this.life});
+  const TasksView({super.key, required this.life, this.header = const []});
 
   final LifeController life;
+
+  /// Shown first (the evening review).
+  final List<Widget> header;
 
   @override
   Widget build(BuildContext context) {
@@ -460,6 +463,7 @@ class TasksView extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
       children: [
+        ...header,
         QuickAdd(life: life),
         if (late.isNotEmpty)
           PanelSection(
@@ -469,7 +473,7 @@ class TasksView extends StatelessWidget {
         PanelSection(
           title: "Aujourd'hui",
           children: [
-            if (today.isEmpty) const Text('Rien de prévu.', style: TextStyle(color: kPanelMuted)),
+            if (today.isEmpty) const Text('Rien de prévu.', style: TextStyle(color: panelMuted)),
             for (final t in today) TaskTile(life: life, task: t),
           ],
         ),
@@ -490,7 +494,7 @@ class TasksView extends StatelessWidget {
               for (final c in done)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 2),
-                  child: Text('✓  ${c.title}', style: const TextStyle(color: kPanelMuted)),
+                  child: Text('✓  ${c.title}', style: const TextStyle(color: panelMuted)),
                 ),
             ],
           ),
@@ -499,7 +503,7 @@ class TasksView extends StatelessWidget {
           child: Text(
             'Astuces : « chaque lundi 18h », « le 5 de chaque mois », « dans 2 heures », '
             '« #projet » pour l\'ajouter à un projet. Double-clic sur une tâche pour la renommer.',
-            style: TextStyle(color: kPanelMuted, fontSize: 11),
+            style: TextStyle(color: panelMuted, fontSize: 11),
           ),
         ),
       ],
@@ -554,15 +558,15 @@ class _ProjectsViewState extends State<ProjectsView> {
             decoration: InputDecoration(
               isDense: true,
               hintText: 'Nouveau projet : « Rénover la salle de bain pour mars »',
-              hintStyle: const TextStyle(color: kPanelMuted, fontSize: 13),
+              hintStyle: const TextStyle(color: panelMuted, fontSize: 13),
               filled: true,
-              fillColor: kPanelCard,
+              fillColor: panelCard,
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(10),
                 borderSide: BorderSide.none,
               ),
               suffixIcon: IconButton(
-                icon: const Icon(Icons.add, color: kPanelAccent, size: 20),
+                icon: const Icon(Icons.add, color: panelAccent, size: 20),
                 onPressed: _create,
               ),
             ),
@@ -574,7 +578,7 @@ class _ProjectsViewState extends State<ProjectsView> {
             child: Text(
               'Aucun projet en cours. Donne-lui un nom, puis découpe-le en étapes : '
               'Noxo suivra l\'avancée et te dira quand il stagne.',
-              style: TextStyle(color: kPanelMuted),
+              style: TextStyle(color: panelMuted),
             ),
           ),
         for (final p in active) _projectCard(p),
@@ -595,7 +599,7 @@ class _ProjectsViewState extends State<ProjectsView> {
                 child: Row(
                   children: [
                     Expanded(
-                      child: Text('✓  ${p.title}', style: const TextStyle(color: kPanelMuted)),
+                      child: Text('✓  ${p.title}', style: const TextStyle(color: panelMuted)),
                     ),
                     PanelButton(
                       label: 'Reprendre',
@@ -620,7 +624,7 @@ class _ProjectsViewState extends State<ProjectsView> {
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
-      decoration: BoxDecoration(color: kPanelCard, borderRadius: BorderRadius.circular(12)),
+      decoration: BoxDecoration(color: panelCard, borderRadius: BorderRadius.circular(12)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -643,12 +647,12 @@ class _ProjectsViewState extends State<ProjectsView> {
                       if (deadline != null)
                         Text(
                           dayLabel(deadline, now),
-                          style: TextStyle(color: late ? kPanelDanger : kPanelMuted, fontSize: 12),
+                          style: TextStyle(color: late ? panelError : panelMuted, fontSize: 12),
                         ),
                       Icon(
                         open ? Icons.expand_less : Icons.expand_more,
                         size: 18,
-                        color: kPanelMuted,
+                        color: panelMuted,
                       ),
                     ],
                   ),
@@ -661,15 +665,15 @@ class _ProjectsViewState extends State<ProjectsView> {
                           child: LinearProgressIndicator(
                             value: progress.ratio,
                             minHeight: 6,
-                            backgroundColor: kPanelBackground,
-                            color: kPanelAccent,
+                            backgroundColor: panelBackground,
+                            color: panelAccent,
                           ),
                         ),
                       ),
                       const SizedBox(width: 8),
                       Text(
                         '${progress.done}/${progress.total}',
-                        style: const TextStyle(color: kPanelMuted, fontSize: 12),
+                        style: const TextStyle(color: panelMuted, fontSize: 12),
                       ),
                     ],
                   ),
@@ -678,7 +682,7 @@ class _ProjectsViewState extends State<ProjectsView> {
                       padding: const EdgeInsets.only(top: 4),
                       child: Text(
                         'Prochaine étape : ${progress.next!.title}',
-                        style: const TextStyle(color: kPanelMuted, fontSize: 12),
+                        style: const TextStyle(color: panelMuted, fontSize: 12),
                       ),
                     ),
                 ],
@@ -724,7 +728,7 @@ class _ProjectsViewState extends State<ProjectsView> {
                       PanelButton(label: 'Terminé', onTap: () => life.finishProject(p.id)),
                       PanelButton(
                         label: 'Supprimer',
-                        color: kPanelDanger,
+                        color: panelError,
                         onTap: () => _confirmDelete(p),
                       ),
                     ],
@@ -756,19 +760,42 @@ class _ProjectsViewState extends State<ProjectsView> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        backgroundColor: kPanelBackground,
+        backgroundColor: panelBackground,
         title: Text('Supprimer « ${p.title} » ?', style: const TextStyle(fontSize: 18)),
         content: const Text('Le projet et ses étapes seront effacés.'),
         actions: [
           PanelButton(label: 'Annuler', onTap: () => Navigator.pop(context, false)),
           PanelButton(
             label: 'Supprimer',
-            color: kPanelDanger,
+            color: panelError,
             onTap: () => Navigator.pop(context, true),
           ),
         ],
       ),
     );
     if (ok == true) widget.life.deleteProject(p.id);
+  }
+}
+
+/// A small text button in the panel's accent colour.
+class PanelButton extends StatelessWidget {
+  const PanelButton({super.key, required this.label, required this.onTap, this.color});
+
+  final String label;
+  final VoidCallback? onTap;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextButton(
+      onPressed: onTap,
+      style: TextButton.styleFrom(
+        foregroundColor: color ?? panelAccent,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        minimumSize: const Size(0, 32),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      child: Text(label),
+    );
   }
 }

@@ -1,7 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'brief.dart';
+import 'chat.dart';
+import 'ha_dashboard.dart';
+import 'reminders.dart';
 import 'today.dart';
 
 /// A problem Noxo can explain to the user (wrong token, unexpected answer…).
@@ -26,8 +30,12 @@ class HaClient {
     return base.replace(path: '${base.path}$path', queryParameters: query);
   }
 
-  Future<Object?> _request(String method, Uri uri,
-      {Object? body, Duration timeout = const Duration(seconds: 20)}) async {
+  Future<Object?> _request(
+    String method,
+    Uri uri, {
+    Object? body,
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 10)
       ..userAgent = 'noxo';
@@ -66,6 +74,124 @@ class HaClient {
     }
   }
 
+  /// Every entity's state, as returned by `/api/states`.
+  Future<Object?> states() => _request('GET', _uri('/api/states'));
+
+  /// Calls a Home Assistant service, e.g. `light.toggle`.
+  Future<void> callService(String domain, String service, Map<String, Object?> data) async {
+    await _request('POST', _uri('/api/services/$domain/$service'), body: data);
+  }
+
+  /// Opens Home Assistant's WebSocket API (the only one that knows the
+  /// dashboards), authenticates, runs [commands] in order and returns their
+  /// results. A command that fails gives null.
+  Future<List<Object?>> _socket(List<Map<String, Object?>> commands) async {
+    final base = Uri.parse(baseUrl);
+    final uri = base.replace(
+      scheme: base.scheme == 'https' ? 'wss' : 'ws',
+      path: '${base.path}/api/websocket',
+    );
+    final WebSocket socket;
+    try {
+      socket = await WebSocket.connect(uri.toString()).timeout(const Duration(seconds: 10));
+    } catch (_) {
+      throw const HaException('Home Assistant injoignable');
+    }
+    final results = List<Object?>.filled(commands.length, null);
+    try {
+      final messages = socket
+          .map((m) => m is String ? jsonDecode(m) : null)
+          .timeout(const Duration(seconds: 20));
+      var next = 0;
+      await for (final m in messages) {
+        if (m is! Map) continue;
+        switch (m['type']) {
+          case 'auth_required':
+            socket.add(jsonEncode({'type': 'auth', 'access_token': token}));
+          case 'auth_invalid':
+            throw const HaException('Jeton refusé par Home Assistant.');
+          case 'auth_ok':
+            for (var i = 0; i < commands.length; i++) {
+              socket.add(jsonEncode({'id': i + 1, ...commands[i]}));
+            }
+          case 'result':
+            final id = m['id'];
+            if (id is int && id >= 1 && id <= commands.length) {
+              if (m['success'] == true) results[id - 1] = m['result'];
+              next++;
+            }
+        }
+        if (next == commands.length) break;
+      }
+    } on TimeoutException {
+      throw const HaException('Home Assistant ne répond pas.');
+    } finally {
+      unawaited(socket.close());
+    }
+    return results;
+  }
+
+  /// The conversation agent of the preferred voice assistant, or null for
+  /// the built-in Assist.
+  Future<String?> defaultAgent() async {
+    final results = await _socket([
+      {'type': 'assist_pipeline/pipeline/list'},
+    ]);
+    return preferredPipelineAgent(results.first);
+  }
+
+  /// The dashboards of Home Assistant, the default one first.
+  Future<List<HaDashboardInfo>> fetchDashboards() async {
+    final results = await _socket([
+      {'type': 'lovelace/dashboards/list'},
+    ]);
+    return parseDashboards(results.first);
+  }
+
+  /// The views of a dashboard ([urlPath] "lovelace" for the default one).
+  /// Empty when Home Assistant generates it itself.
+  Future<List<DashboardView>> fetchDashboard(String urlPath) async {
+    final results = await _socket([
+      {'type': 'lovelace/config', 'url_path': urlPath == 'lovelace' ? null : urlPath},
+    ]);
+    return parseDashboardConfig(results.first);
+  }
+
+  /// Address of a picture given by Home Assistant (album cover…).
+  Uri pictureUri(String path) {
+    final parsed = Uri.parse(path);
+    if (parsed.hasScheme) return parsed;
+    final base = Uri.parse(baseUrl);
+    return base.replace(path: '${base.path}${parsed.path}', query: parsed.query);
+  }
+
+  /// The events of every calendar from [start] to [end], sorted.
+  Future<List<AgendaEvent>> fetchEvents(DateTime start, DateTime end) async {
+    final found = discoverEntities(await states());
+    final range = {'start': start.toUtc().toIso8601String(), 'end': end.toUtc().toIso8601String()};
+    final events = <AgendaEvent>[];
+    for (final calendar in found.calendars.entries) {
+      try {
+        final json = await _request('GET', _uri('/api/calendars/${calendar.key}', range));
+        events.addAll(parseCalendarEvents(json, calendar: calendar.value));
+      } on HaException {
+        // One broken calendar must not hide the others.
+      }
+    }
+    sortEvents(events);
+    return events;
+  }
+
+  /// The notification services (phones first).
+  Future<List<String>> notifyServices() async =>
+      parseNotifyServices(await _request('GET', _uri('/api/services')));
+
+  /// Sends a notification through [service] ("notify.mobile_app_…").
+  Future<void> notify(String service, String title, String message) {
+    final name = service.startsWith('notify.') ? service.substring(7) : service;
+    return callService('notify', name, {'title': title, 'message': message});
+  }
+
   /// Fetches today's agenda and the weather.
   Future<TodayData> fetchToday(DateTime now) async {
     final found = discoverEntities(await _request('GET', _uri('/api/states')));
@@ -89,6 +215,30 @@ class HaClient {
     sortEvents(events);
 
     return TodayData(fetchedAt: now, weather: found.weather, events: events);
+  }
+
+  /// Sends a sentence to Home Assistant's conversation agent: [agentId]
+  /// (e.g. `conversation.ollama`), or the built-in Assist agent when empty,
+  /// which understands home commands without any AI.
+  Future<ConversationReply> converse(
+    String text, {
+    String? conversationId,
+    String agentId = '',
+  }) async {
+    final json = await _request(
+      'POST',
+      _uri('/api/conversation/process'),
+      body: {
+        'text': text,
+        'language': 'fr',
+        'conversation_id': ?conversationId,
+        if (agentId.isNotEmpty) 'agent_id': agentId,
+      },
+      timeout: const Duration(seconds: 60),
+    );
+    final reply = parseConversationReply(json);
+    if (reply == null) throw const HaException('Réponse inattendue de Home Assistant.');
+    return reply;
   }
 
   /// Asks Home Assistant's AI (its default "AI task" entity) to write the
