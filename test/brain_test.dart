@@ -444,7 +444,7 @@ void main() {
     run(b, d, 12);
     expect(b.state, NoxoState.perched);
     expect(b.perch?.handle, 2);
-    expect(b.pose.carrying, isTrue);
+    expect(b.pose.alert, isTrue);
     // Taps on the window in bursts.
     final tilts = <double>[];
     for (var i = 0; i < 180; i++) {
@@ -454,7 +454,7 @@ void main() {
     expect(tilts.any((t) => t < -0.2), isTrue);
     b.reminding = false;
     run(b, d, 0.1);
-    expect(b.pose.carrying, isFalse);
+    expect(b.pose.alert, isFalse);
   });
 
   test('cheers when a task is checked', () {

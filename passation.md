@@ -74,11 +74,10 @@ Un **assistant de vie** nommé **Noxo**, un hibou :
 
 ## 5. État actuel du code
 
-**Branche de référence : `release`** (et `claude/optimistic-hypatia-8nfz82`,
-identique). `main` est en retard : c'est une ancienne version (panneau sans
-onglets) ; ne plus partir de `main`. Le dépôt a été renommé
-`antoine28boel/noxo` (l'ancienne adresse `nox` redirige). 97 tests
-(`flutter test`), `flutter analyze` sans remarque.
+**Branche de référence : `main`** : toutes les branches (IA, animations du
+panneau, projets, TV, tâches et projets de Noxo) y sont regroupées depuis le
+21/12/2026. Le dépôt a été renommé `antoine28boel/noxo` (l'ancienne adresse
+`nox` redirige). `flutter test` et `flutter analyze` sans remarque.
 
 | Fichier | Rôle |
 |---|---|
@@ -162,7 +161,7 @@ Prérequis : Flutter stable (le CI utilise 3.47.9) et Visual Studio 2022 avec
 la charge « Développement Desktop en C++ ».
 
 ```bash
-git clone -b release https://github.com/antoine28boel/noxo.git
+git clone https://github.com/antoine28boel/noxo.git
 cd noxo
 flutter pub get
 flutter test

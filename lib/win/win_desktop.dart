@@ -62,6 +62,12 @@ class WinDesktop implements Desktop {
     );
   }
 
+  /// Moves and resizes Noxo's window at once, without activating it.
+  void setWindowBounds(int x, int y, int width, int height) {
+    SetWindowPos(ownWindow, HWND_TOPMOST, x, y, width, height,
+        SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+  }
+
   /// Makes Noxo's window a fully opaque layered window, once at startup.
   ///
   /// A layered window is not drawn at all until it has layered attributes, so
@@ -83,8 +89,9 @@ class WinDesktop implements Desktop {
   }
 
   /// Turns Noxo's window into a normal, focusable window of [logical] size
-  /// placed above [feet], for the "Aujourd'hui" panel.
-  void enterPanel(Offset feet, Size logical) {
+  /// placed above [feet], for the "Aujourd'hui" panel. Returns where the
+  /// window's top-left corner went (physical px).
+  Offset enterPanel(Offset feet, Size logical) {
     final s = scale();
     final w = (logical.width * s).round();
     final h = (logical.height * s).round();
@@ -102,6 +109,7 @@ class WinDesktop implements Desktop {
     SetWindowLongPtr(ownWindow, GWL_EXSTYLE, ex & ~(WS_EX_NOACTIVATE | WS_EX_TRANSPARENT));
     SetWindowPos(ownWindow, HWND_TOPMOST, x.round(), y.round(), w, h, SWP_SHOWWINDOW);
     SetForegroundWindow(ownWindow);
+    return Offset(x.roundToDouble(), y.roundToDouble());
   }
 
   /// Puts the panel back in front (after the browser took the focus).

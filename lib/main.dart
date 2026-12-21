@@ -26,6 +26,7 @@ import 'assistant/today_panel.dart';
 import 'assistant/vikunja_client.dart';
 import 'noxo/brain.dart';
 import 'noxo/feather.dart';
+import 'noxo/news_menu.dart';
 import 'noxo/noxo_view.dart';
 import 'update/updater.dart';
 import 'win/win_desktop.dart';
@@ -155,6 +156,10 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
 
   /// The PC's model is held in memory while the island's chat is open.
   bool _modelHeld = false;
+  bool _panelClosing = false;
+
+  /// Where Noxo's feet were in the panel window when it opened (logical px).
+  Offset _panelStart = Offset.zero;
   Timer? _outsideClick;
   TodayData? _today;
   bool _todayLoading = false;
@@ -284,7 +289,7 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     }
     if (reminders.length != _reminderCount) {
       _reminderCount = reminders.length;
-      _updateCarrying();
+      _newsChanged();
       await trayManager.setToolTip(
         reminders.isEmpty ? 'Noxo veille' : "Noxo : c'est l'heure — ${reminders.first.title}",
       );
@@ -305,7 +310,7 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
       if (busy) {
         await widget.prefs.setString('evening_day', dayKey(now));
         await widget.prefs.setBool('evening_read', _panelOpen);
-        _updateCarrying();
+        _newsChanged();
         await _refreshMenu();
         if (mounted) setState(() {});
       }
@@ -315,7 +320,7 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
   Future<void> _markEveningRead() async {
     if (!_eveningToday || _eveningRead) return;
     await widget.prefs.setBool('evening_read', true);
-    _updateCarrying();
+    _newsChanged();
     await _refreshMenu();
   }
 
@@ -482,19 +487,70 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     return brief != null && brief.day == dayKey(DateTime.now()) ? brief : null;
   }
 
-  /// Noxo holds an envelope while he has news: an update, an unread brief
-  /// or evening review. (Reminders: [NoxoBrain.reminding].)
-  void _updateCarrying() {
+  /// Until when "Plus tard" keeps the brief out of Noxo's menu.
+  DateTime? _briefSnoozedUntil;
+
+  /// Noxo's news changed: his menu is rebuilt.
+  void _newsChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// What Noxo has to tell you, shown in a menu beside him.
+  List<NewsItem> get _news {
+    final update = _update;
     final brief = _todayBrief;
-    widget.brain.carrying =
-        _update != null || (brief != null && !brief.read) || (_eveningToday && !_eveningRead);
+    final snoozed = _briefSnoozedUntil;
+    return [
+      if (update != null)
+        NewsItem(
+          title: _installing ? 'Mise à jour en cours…' : 'Une mise à jour est arrivée',
+          detail: _installing ? null : (_updateError ?? 'Version ${update.build}'),
+          actions: _installing
+              ? const []
+              : [
+                  NewsAction('Refuser', () => _answerUpdate(false)),
+                  NewsAction('Installer', () => _answerUpdate(true), primary: true),
+                ],
+        ),
+      if (brief != null && !brief.read && (snoozed == null || DateTime.now().isAfter(snoozed)))
+        NewsItem(
+          title: 'Ton brief du jour est prêt',
+          actions: [
+            NewsAction('Plus tard', () {
+              _briefSnoozedUntil = DateTime.now().add(const Duration(hours: 1));
+              _newsChanged();
+            }),
+            NewsAction('Lire', _openPanel, primary: true),
+          ],
+        ),
+      if (_eveningToday && !_eveningRead)
+        NewsItem(
+          title: 'Ton bilan du soir est prêt',
+          actions: [NewsAction('Lire', _openPanel, primary: true)],
+        ),
+      for (final t in widget.life.store.reminders(DateTime.now()).take(2))
+        NewsItem(
+          title: "C'est l'heure : ${t.title}",
+          detail: t.minutes == null ? null : timeLabel(t.minutes!),
+          actions: [
+            NewsAction('Plus tard', () {
+              widget.life.snooze(t.id, const Duration(minutes: 10));
+              unawaited(_checkLife());
+            }),
+            NewsAction('Fait', () {
+              widget.life.complete(t.id);
+              unawaited(_checkLife());
+            }, primary: true),
+          ],
+        ),
+    ];
   }
 
   /// At the first sign of life of the day, Noxo fetches the day and brings
   /// the brief. Checked every minute.
   Future<void> _checkBrief() async {
-    // Yesterday's unread brief is no longer news.
-    _updateCarrying();
+    // Yesterday's unread brief is no longer news; a snoozed one comes back.
+    _newsChanged();
     final now = DateTime.now();
     if (_briefing) return;
     if (!briefDue(now, _brief?.day)) return;
@@ -528,7 +584,7 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
       _brief = brief;
       await widget.prefs.setString('brief', jsonEncode(brief.toJson()));
       if (!mounted) return;
-      _updateCarrying();
+      _newsChanged();
       await _refreshMenu();
     } finally {
       _briefing = false;
@@ -540,7 +596,7 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     if (brief == null || brief.read) return;
     _brief = brief.markRead();
     await widget.prefs.setString('brief', jsonEncode(_brief!.toJson()));
-    _updateCarrying();
+    _newsChanged();
     await _refreshMenu();
   }
 
@@ -660,7 +716,12 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
   /// [chat]: the owl was called from his island, the panel opens on the chat.
   void _openPanel({bool chat = false}) {
     if (_panelOpen) return;
-    widget.desktop.enterPanel(widget.brain.pos, kPanelSize);
+    // Noxo stays in sight: he flies from where he is to the top of the panel.
+    final origin = widget.desktop.enterPanel(
+      widget.brain.pos,
+      Size(kPanelSize.width, kPanelSize.height + kPanelPerchHeight),
+    );
+    _panelStart = (widget.brain.pos - origin) / widget.desktop.scale();
     setState(() {
       _panelOpen = true;
       _panelChat = chat;
@@ -686,12 +747,22 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     });
   }
 
+  /// Noxo flies back to his place while the panel rolls down, then the
+  /// window shrinks back ([_panelClosed]).
   void _closePanel() {
     _outsideClick?.cancel();
     _outsideClick = null;
+    if (!_panelOpen || _panelClosing) return;
+    setState(() => _panelClosing = true);
+  }
+
+  void _panelClosed() {
     if (!_panelOpen) return;
     widget.desktop.leavePanel(kNoxoWindowSize);
-    setState(() => _panelOpen = false);
+    setState(() {
+      _panelOpen = false;
+      _panelClosing = false;
+    });
     unawaited(_releaseModel());
   }
 
@@ -707,7 +778,6 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     _todayTimer = Timer.periodic(const Duration(minutes: 30), (_) => _refreshToday());
     _firstToday = Timer(const Duration(seconds: 5), _refreshToday);
     _loadBrief();
-    _updateCarrying();
     // Lets the installer that started this Noxo finish before cleaning up.
     _cleanUpdate = Timer(const Duration(seconds: 30), cleanUpdate);
     _briefTimer = Timer.periodic(const Duration(minutes: 1), (_) => _checkBrief());
@@ -728,7 +798,7 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     final declined = widget.prefs.getInt('update_declined') ?? 0;
     if (update == null || (!manual && update.build <= declined)) return;
     _update = update;
-    _updateCarrying();
+    _newsChanged();
     await _refreshMenu();
   }
 
@@ -737,13 +807,14 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     if (update == null || _installing) return;
     if (!accept) {
       _update = null;
-      _updateCarrying();
+      _newsChanged();
       await widget.prefs.setInt('update_declined', update.build);
       await _refreshMenu();
       return;
     }
     _installing = true;
     _updateError = null;
+    _newsChanged();
     await _refreshMenu();
     final error = await downloadAndInstall(update);
     if (error == null) {
@@ -753,6 +824,7 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     // Keep the offer so it can be tried again.
     _updateError = error;
     _installing = false;
+    _newsChanged();
     await _refreshMenu();
   }
 
@@ -950,47 +1022,52 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
       home: Scaffold(
         backgroundColor: Colors.transparent,
         body: _panelOpen
-            ? TodayPanel(
-                now: DateTime.now(),
-                data: _today,
-                brief: _todayBrief,
-                configured: _haConfigured,
-                haUrl: _haUrl,
-                client: _haConfigured ? HaClient(_haUrl, _haToken) : null,
-                vikunjaUrl: _vikunjaUrl,
-                vikunja: _vikunjaUrl.isNotEmpty && _vikunjaToken.isNotEmpty
-                    ? VikunjaClient(_vikunjaUrl, _vikunjaToken)
-                    : null,
-                onSaveVikunja: _saveVikunjaSettings,
-                spotify: _spotify,
-                spotifyClientId: widget.prefs.getString('spotify_client_id') ?? '',
-                onSpotifyLogin: _spotifyLogin,
-                onSpotifyLogout: _spotifyLogout,
-                actualUrl: _actualUrl,
-                actualSyncId: _actualSyncId,
-                actual: _actual,
-                onSaveActual: _saveActualSettings,
-                onRefresh: _refreshToday,
-                onClose: _closePanel,
-                onSaveSettings: _saveHaSettings,
-                memory: _panelMemory,
-                startInChat: _panelChat,
-                messages: List.unmodifiable(_chat),
-                thinking: _thinking,
-                partial: _partial,
-                onSend: _sendChat,
-                haAgent: _haAgent,
-                onSaveAgent: _saveAgent,
-                offlineAi: _offlineAi,
-                offlineModel: _offlineModel,
-                onSaveOfflineModel: _saveOfflineModel,
-                offlineFirst: _offlineFirst,
-                life: widget.life,
-                showEvening: _eveningToday,
-                startInTasks: _reminderCount > 0 || (_eveningToday && !_eveningRead),
-                notifyService: _notifyService,
-                onSaveNotify: _saveNotify,
-                onOfflineFirst: _saveOfflineFirst,
+            ? PanelWithNoxo(
+                start: _panelStart,
+                closing: _panelClosing,
+                onClosed: _panelClosed,
+                panel: TodayPanel(
+                  now: DateTime.now(),
+                  data: _today,
+                  brief: _todayBrief,
+                  configured: _haConfigured,
+                  haUrl: _haUrl,
+                  client: _haConfigured ? HaClient(_haUrl, _haToken) : null,
+                  vikunjaUrl: _vikunjaUrl,
+                  vikunja: _vikunjaUrl.isNotEmpty && _vikunjaToken.isNotEmpty
+                      ? VikunjaClient(_vikunjaUrl, _vikunjaToken)
+                      : null,
+                  onSaveVikunja: _saveVikunjaSettings,
+                  spotify: _spotify,
+                  spotifyClientId: widget.prefs.getString('spotify_client_id') ?? '',
+                  onSpotifyLogin: _spotifyLogin,
+                  onSpotifyLogout: _spotifyLogout,
+                  actualUrl: _actualUrl,
+                  actualSyncId: _actualSyncId,
+                  actual: _actual,
+                  onSaveActual: _saveActualSettings,
+                  onRefresh: _refreshToday,
+                  onClose: _closePanel,
+                  onSaveSettings: _saveHaSettings,
+                  memory: _panelMemory,
+                  startInChat: _panelChat,
+                  messages: List.unmodifiable(_chat),
+                  thinking: _thinking,
+                  partial: _partial,
+                  onSend: _sendChat,
+                  haAgent: _haAgent,
+                  onSaveAgent: _saveAgent,
+                  offlineAi: _offlineAi,
+                  offlineModel: _offlineModel,
+                  onSaveOfflineModel: _saveOfflineModel,
+                  offlineFirst: _offlineFirst,
+                  life: widget.life,
+                  showEvening: _eveningToday,
+                  startInTasks: _reminderCount > 0 || (_eveningToday && !_eveningRead),
+                  notifyService: _notifyService,
+                  onSaveNotify: _saveNotify,
+                  onOfflineFirst: _saveOfflineFirst,
+                ),
               )
             : NoxoView(
                 brain: widget.brain,
@@ -999,6 +1076,7 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
                 onDoubleClick: _openPanel,
                 onCall: () => _openPanel(chat: true),
                 onToggleNest: _toggleNest,
+                news: _news,
                 onNestMoved: () {
                   widget.prefs.setDouble('nest_x', widget.brain.nestX);
                   widget.prefs.setBool('nest_bottom', widget.brain.nestBottom);

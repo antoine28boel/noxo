@@ -10,9 +10,6 @@ class NoxoPose extends ChangeNotifier {
   bool happy = false;
   bool surprised = false;
 
-  /// Holds an envelope in his beak: he has news waiting for an answer.
-  bool carrying = false;
-
   /// A reminder is waiting (a light pulses on the island).
   bool alert = false;
 
