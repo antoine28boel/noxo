@@ -7,7 +7,7 @@ agenda, budget Actual) relié à Home Assistant.
 
 ## Installer
 
-1. Onglet **Actions** du dépôt → dernier run **Build Windows** réussi.
+1. Onglet **Actions** du dépôt → dernier run **Build Windows** réussi (pour la TV : voir **Noxo TV** plus bas).
 2. Télécharger l'artefact **noxo-windows** et le dézipper.
 3. Lancer `noxo.exe`.
 
@@ -24,7 +24,7 @@ l'horloge (clic gauche ou droit) :
   souris approche, elle **se rétracte en un fin trait** et laisse passer les
   clics ; survoler le trait une demi-seconde la fait revenir.
 - **Ouvrir Noxo** (ou double-clic sur Noxo, clic sur l'île) : panneau
-  Aujourd'hui · Tâches · Projets
+  Discuter · Suivi · Musique · Maison · Agenda · Tâches · Projets · Budget
 - **Rappeler Noxo** : le fait revenir près de la souris (quitte le mode travail)
 - **Lancer au démarrage de Windows**
 - **Quitter**
@@ -62,9 +62,13 @@ Stockés sur le PC, sans Home Assistant, utilisables hors ligne.
 - **Projets** : étapes ordonnées, avancement en %, prochaine étape,
   échéance ; Noxo signale une échéance proche ou un projet qui stagne
   (7 jours sans avancer).
+- **Notes** : « idée : … », « question : … », « ressource : … » ; un
+  `#projet` inconnu est créé ; idées et questions intactes depuis 14 jours
+  reviennent dans « À revoir ». Statut de projet : en cours, à venir, en pause.
 - **Rappels** : à l'heure dite, Noxo vole vers la fenêtre active, tape à la
-  vitre et fait les cent pas, enveloppe au bec (point ambré sur l'île en mode
-  travail) jusqu'à « Fait », « Dans 15 min » ou « Vu ».
+  vitre, fait les cent pas et montre le rappel dans son menu (point ambré sur
+  l'île en mode travail) ; notification Windows (Fait / Dans 10 min) et, si
+  réglé, sur le téléphone via Home Assistant.
 - **Célébration** quand une tâche est cochée.
 - **Brief du matin** avec les tâches du jour et les alertes projets (même
   sans Home Assistant) ; **bilan du soir** dès 19 h : fait, reste (bouton
@@ -82,3 +86,34 @@ flutter run -d windows
 - `lib/noxo/owl_painter.dart` : dessin de Noxo (style A).
 - `lib/win/win_desktop.dart` : accès aux fenêtres Windows (Win32).
 - `lib/main.dart` : fenêtre transparente, icône de notification, réglages.
+- `lib/tv/` : Noxo TV, l'écran d'accueil de la TV (voir plus bas).
+
+## Noxo TV (Google TV / Android TV)
+
+Noxo devient l'écran d'accueil de la TV : Noxo et son mot du jour à gauche,
+et à droite des rangées de tuiles pilotées à la télécommande :
+
+- **Favoris** : apps (Jellyfin, YouTube…) et sites (Cinepulse…), plus
+  Home Assistant et les réglages ;
+- **Maison** : scènes et scripts de Home Assistant, lancés d'un clic ;
+- **Aujourd'hui** : agenda et tâches (comme sur Windows) ;
+- **Applications** : toutes les apps de la TV, sans pub ni recommandations.
+
+Noxo suit du regard la tuile sélectionnée et s'endort si on oublie la
+télécommande. Tout se règle dans la tuile **Réglages** (adresse et jeton
+Home Assistant, favoris, actions affichées, navigateur pour les sites).
+
+Compilation : workflow **Build TV** (`.github/workflows/build-tv.yml`),
+sur un push de `release` ou d'une branche `feat/tv-*`, ou via « Run
+workflow ». Installation depuis le PC (ADB, débogage activé sur la TV) :
+
+```powershell
+.\tools\install-tv.ps1 -Tv 192.168.1.50
+```
+
+Pour que Noxo remplace l'accueil Google TV, désactiver le launcher d'origine
+(réversible avec `pm enable`) :
+
+```powershell
+adb shell pm disable-user --user 0 com.google.android.apps.tv.launcherx
+```

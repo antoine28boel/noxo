@@ -1,0 +1,85 @@
+name: Build TV
+
+# Noxo TV (lib/tv/main_tv.dart), the APK for Google TV / Android TV.
+# Builds on a push to `release` (like Windows), to a `feat/tv-*` branch (to
+# try it out, without publishing), or via "Run workflow".
+on:
+  push:
+    branches: [release, 'feat/tv-*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.9
+          cache: true
+
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+
+      # Only Noxo's own Android files are versioned (manifest, MainActivity,
+      # banner); the rest of the Android project comes from the template.
+      # `flutter create` never overwrites an existing file.
+      - run: flutter create --platforms=android --org fr.noxo --project-name noxo .
+      - run: rm -f test/widget_test.dart
+
+      # Every APK must be signed with the same key, or the TV refuses the
+      # update. The key is the repository secret NOXO_TV_KEYSTORE (a keystore
+      # in base64, alias androiddebugkey, password android), used as the
+      # debug key that Flutter's template signs release builds with.
+      - name: Signing key
+        env:
+          KEYSTORE: ${{ secrets.NOXO_TV_KEYSTORE }}
+        run: |
+          if [ -n "$KEYSTORE" ]; then
+            mkdir -p ~/.android
+            echo "$KEYSTORE" | base64 -d > ~/.android/debug.keystore
+          else
+            echo "::warning::Secret NOXO_TV_KEYSTORE absent : APK signé avec une clé jetable."
+          fi
+
+      - name: Build APK
+        run: |
+          set -o pipefail
+          flutter build apk --release -t lib/tv/main_tv.dart \
+            --dart-define=NOXO_BUILD=${{ github.run_number }} 2>&1 | tee build.log
+
+      # Makes the end of the build log readable in the run's annotations.
+      - name: Report build error
+        if: failure()
+        run: |
+          # Without the download progress bars; an annotation holds ~4 KB.
+          tr '\r' '\n' < build.log | grep -v -E '^\s*\[=*\s*\]|^\s*$' | tail -n 40 \
+            | cut -c1-160 | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}' > tail.txt
+          echo "::error title=flutter build apk::$(tail -c 3800 tail.txt)"
+      - run: cp build/app/outputs/flutter-apk/app-release.apk noxo-tv.apk
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: noxo-tv
+          path: noxo-tv.apk
+
+      # A pre-release: the Windows Noxo only looks at the latest full
+      # release, so a TV build never hides a Windows update.
+      - name: Publish release
+        if: github.ref == 'refs/heads/release' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "tv-${{ github.run_number }}" noxo-tv.apk --prerelease \
+            --title "Noxo TV ${{ github.run_number }}" --generate-notes --target "${{ github.sha }}"

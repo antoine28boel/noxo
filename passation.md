@@ -87,8 +87,10 @@ panneau, projets, TV, tâches et projets de Noxo) y sont regroupées depuis le
 | `lib/noxo/owl_painter.dart`, `pose.dart`, `feather.dart`, `desktop.dart` | Dessin (style A), pose, plume, interface du bureau |
 | `lib/win/win_desktop.dart`, `native.dart` | Win32 (FFI) : fenêtres, icônes du bureau, plume, registre (`hasStartupEntry`) |
 | `lib/update/updater.dart` | Mises à jour : release `build-N`, archive `noxo-windows.zip`, installation par la nouvelle version elle-même |
-| `lib/assistant/today_panel.dart` | Panneau à 7 onglets + Réglages (HA, agent, IA hors ligne, Vikunja, Spotify, Actual) |
-| `lib/assistant/panel_tabs.dart` | Onglets Suivi, Musique, Maison, Agenda, Tâches, Budget |
+| `lib/assistant/today_panel.dart` | Panneau à 8 onglets + Réglages (HA, agent, IA hors ligne, téléphone, Vikunja, Spotify, Actual) |
+| `lib/assistant/panel_tabs.dart` | Onglets Suivi, Musique, Maison, Agenda, Budget |
+| `lib/life/` | Tâches et projets de Noxo, en local sans HA : modèle et synchro future (`tasks.dart`), saisie en phrase (`parse.dart`), brief / bilan du soir (`review.dart`), onglets Tâches et Projets (`life_views.dart`) |
+| `lib/noxo/news_menu.dart` | Menu des nouvelles à côté de Noxo (mise à jour, brief, bilan du soir, rappels) |
 | `lib/assistant/chat.dart`, `chat_view.dart` | Onglet Discuter : messages, réponses de HA (`/api/conversation/process`), choix de l'agent, réglages IA hors ligne |
 | `lib/assistant/ollama.dart` | Client Ollama (réponse en flux, outils, chargement/déchargement) et installation automatique d'Ollama + modèle |
 | `lib/assistant/home_tools.dart` | Outils maison donnés à Ollama : chercher, état, commander (serrures/alarmes refusées) |
@@ -108,8 +110,15 @@ panneau, projets, TV, tâches et projets de Noxo) y sont regroupées depuis le
   déplaçable, rétractable ; **un clic ouvre le chat**.
 - **Panneau** (double-clic sur Noxo, clic sur l'île ou menu) : Discuter,
   Suivi (Vikunja), Musique (Spotify / lecteurs HA), Maison (tableau de bord
-  HA en tuiles), Agenda (+ brief), Tâches (listes HA), Budget (Actual :
-  soldes, enveloppes, opérations, saisie de dépense).
+  HA en tuiles), Agenda (+ brief), Tâches et Projets (ceux de Noxo, en
+  local), Budget (Actual : soldes, enveloppes, opérations, saisie de dépense).
+  Noxo reste visible et s'envole au-dessus du panneau qui se déroule.
+- **Tâches et projets** (sans HA, plus de listes to-do de HA) : saisie en
+  phrase (date, heure, récurrence, `#projet` créé au besoin, « idée : »,
+  « question : », « ressource : »), étapes et avancement, statuts, « À
+  revoir ». Rappels : Noxo vient taper à la fenêtre active, menu à côté de
+  lui, notification Windows et téléphone (notify.* de HA, facultatif) ;
+  l'outil `creer_rappel` de l'IA ajoute une tâche. Bilan du soir dès 19 h.
 - **Chat** :
   - par défaut, l'agent de l'**assistant vocal préféré de HA** (Paramètres →
     Assistants vocaux), ou un agent choisi dans Réglages → Discussion ;
@@ -195,3 +204,33 @@ Hibou physique (voix « Hey Noxo », yeux) ─ Wyoming/ESPHome ────┤
 - Hors ligne : Ollama du PC + cache local ; pas d'action sur la maison.
 - Synchro : données locales envoyées à HA / Actual / Vikunja dès que
   joignables. La perche héberge le serveur et recharge le hibou physique.
+
+## 10. Noxo TV (écran d'accueil de la TV)
+
+Branche `feat/tv-launcher`. TV de l'utilisateur : **TCL sous Google TV**.
+Jellyfin et Home Assistant tournent déjà chez lui.
+
+- Code : `lib/tv/` (point d'entrée `main_tv.dart`), réutilise
+  `owl_painter.dart`, `pose.dart`, `assistant/` (HA, brief, aujourd'hui).
+  `tiles.dart` est en Dart pur (testé dans `test/tv_tiles_test.dart`).
+- Android : seuls `AndroidManifest.xml` (accueil HOME + LEANBACK_LAUNCHER),
+  `MainActivity.kt` (canal `noxo/tv` : lister/lancer les apps, ouvrir une
+  URL, paramètres) et `res/drawable/tv_banner.xml` sont versionnés ; le reste
+  est généré par `flutter create --platforms=android --org fr.noxo .`
+  (`.gitignore` en conséquence). Id d'app : `fr.noxo.noxo`.
+- CI : `.github/workflows/build-tv.yml` → artefact `noxo-tv`, et sur
+  `release` / Run workflow une pré-release `tv-N` (pré-release pour ne pas
+  masquer les mises à jour Windows, qui lisent `releases/latest`).
+- Signature : secret `NOXO_TV_KEYSTORE` (keystore base64, alias
+  `androiddebugkey`, mot de passe `android`), sinon clé jetable et la TV
+  refusera la mise à jour (désinstaller d'abord).
+- Installation : `tools/install-tv.ps1 -Tv <ip>` (ADB). Remplacer l'accueil :
+  `adb shell pm disable-user --user 0 com.google.android.apps.tv.launcherx`.
+- Préférences (shared_preferences) : `ha_url`, `ha_token`, `today_cache`,
+  `brief` (mêmes clés que Windows), `tv_favorites`, `tv_ha_chosen`,
+  `tv_ha_cache`, `tv_browser`.
+- Jamais testé sur la vraie TV : focus à la télécommande, sortie de veille,
+  saisie du jeton (clavier TV ou appli Google TV du téléphone).
+- Idées suivantes : mise à jour de l'APK par Noxo lui-même, voix
+  (« Hey Noxo » via le micro de la télécommande), widgets HA (température,
+  caméra), économiseur d'écran avec Noxo endormi.

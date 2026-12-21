@@ -193,8 +193,9 @@ class HaClient {
   }
 
   /// Fetches today's agenda and the weather.
-  Future<TodayData> fetchToday(DateTime now) async {
-    final found = discoverEntities(await _request('GET', _uri('/api/states')));
+  /// [states] reuses an answer of [states] already fetched.
+  Future<TodayData> fetchToday(DateTime now, {Object? states}) async {
+    final found = discoverEntities(states ?? await this.states());
 
     final dayStart = DateTime(now.year, now.month, now.day);
     final dayEnd = DateTime(now.year, now.month, now.day + 1);
