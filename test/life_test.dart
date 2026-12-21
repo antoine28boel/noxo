@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:noxo/life/life_controller.dart';
 import 'package:noxo/life/review.dart';
 import 'package:noxo/life/tasks.dart';
 
@@ -215,6 +216,47 @@ void main() {
       );
       expect(whenLabel(t, morning), 'jeudi 18:30 · chaque lundi et jeudi');
       expect(briefTasks(s, DateTime(2026, 12, 24, 8)), ['18:30 Sport']);
+    });
+  });
+
+  group('notes and statuses', () {
+    test('ideas do not count in progress and come back to review', () {
+      final s = LifeStore();
+      final old = DateTime(2026, 12, 1);
+      final p = s.addProject('Noxo', old);
+      s.addTask('Chasse au curseur', old, projectId: p.id, kind: TaskKind.idea);
+      s.addTask('Coder', old, projectId: p.id);
+      final q = s.addTask('Quel modèle ?', old, kind: TaskKind.question);
+      expect(s.progress(p.id).total, 1);
+      expect(s.progress(p.id).next!.title, 'Coder');
+      expect(s.inbox().single.id, q.id);
+      expect(s.someday(), isEmpty);
+      expect(s.toReview(morning).map((t) => t.title), ['Chasse au curseur', 'Quel modèle ?']);
+      s.keep(q.id, morning);
+      expect(s.toReview(morning).single.title, 'Chasse au curseur');
+    });
+
+    test('paused projects are left in peace', () {
+      final s = LifeStore();
+      final p = s.addProject('Site web', DateTime(2026, 12, 1));
+      s.addTask('Maquette', DateTime(2026, 12, 1), projectId: p.id);
+      expect(projectNotes(s, morning), hasLength(1));
+      s.setStatus(p.id, morning, ProjectStatus.paused);
+      expect(projectNotes(s, morning), isEmpty);
+      final back = LifeStore.fromJson(jsonDecode(jsonEncode(s.toJson())));
+      expect(back.projects[p.id]!.status, ProjectStatus.paused);
+    });
+
+    test('a #tag creates its project when it does not exist', () {
+      final life = LifeController(store: LifeStore(), save: (_) async {}, clock: () => morning);
+      expect(life.addFromText('#maison_neuve'), isTrue);
+      expect(life.store.activeProjects().single.title, 'maison neuve');
+      expect(life.store.tasks, isEmpty);
+      life.addFromText('Demander le devis #maison demain 14h');
+      final t = life.store.tasks.values.single;
+      expect(t.projectId, life.store.activeProjects().single.id);
+      expect(t.minutes, 14 * 60);
+      expect(life.addFromText('   '), isFalse);
     });
   });
 }

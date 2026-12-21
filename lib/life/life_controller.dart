@@ -36,33 +36,33 @@ class LifeController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Adds a task typed as a sentence. A « #nom » that matches no project
-  /// stays in the title. [projectId] forces the project (a step added from
-  /// the project itself).
-  Task? addFromText(String text, {String? projectId}) {
-    if (text.trim().isEmpty) return null;
+  /// Adds a task (or a note) typed as a sentence. A « #nom » files it in
+  /// that project, created if it does not exist yet; « #nom » alone only
+  /// creates the project. [projectId] forces the project (a step added from
+  /// the project itself). Returns false when there was nothing to add.
+  bool addFromText(String text, {String? projectId}) {
+    if (text.trim().isEmpty) return false;
     final at = now;
     final parsed = parseTask(text, at);
-    var title = parsed.title;
     var pid = projectId;
     if (pid == null && parsed.project != null) {
-      final p = store.findProject(parsed.project!);
-      if (p != null) {
-        pid = p.id;
-      } else {
-        title = '$title #${parsed.project}';
-      }
+      pid = (store.findProject(parsed.project!) ?? store.addProject(parsed.project!, at)).id;
     }
-    final task = store.addTask(
-      title,
-      at,
-      day: parsed.day,
-      minutes: parsed.minutes,
-      repeat: parsed.repeat,
-      projectId: pid,
-    );
+    if (parsed.title.isNotEmpty) {
+      store.addTask(
+        parsed.title,
+        at,
+        day: parsed.day,
+        minutes: parsed.minutes,
+        repeat: parsed.repeat,
+        projectId: pid,
+        kind: parsed.kind,
+      );
+    } else if (pid == null || pid == projectId) {
+      return false;
+    }
     _changed();
-    return task;
+    return true;
   }
 
   /// Adds a task already understood (by the AI, for instance).
@@ -119,6 +119,17 @@ class LifeController extends ChangeNotifier {
 
   void rename(String id, String title) {
     store.rename(id, now, title);
+    _changed();
+  }
+
+  /// « Garder » an idea to review.
+  void keep(String id) {
+    store.keep(id, now);
+    _changed();
+  }
+
+  void setStatus(String projectId, ProjectStatus status) {
+    store.setStatus(projectId, now, status);
     _changed();
   }
 

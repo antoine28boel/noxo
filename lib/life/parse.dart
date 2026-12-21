@@ -14,6 +14,7 @@ class ParsedTask {
     this.minutes,
     this.repeat = const Recurrence.none(),
     this.project,
+    this.kind = TaskKind.task,
   });
 
   final String title;
@@ -23,6 +24,9 @@ class ParsedTask {
 
   /// Name given after « # », to match against the projects.
   final String? project;
+
+  /// « idée : … », « question : … », « ressource : … » (or « lien : »).
+  final TaskKind kind;
 
   @override
   String toString() => '$title | $day | $minutes | $repeat | $project';
@@ -85,6 +89,7 @@ ParsedTask parseTask(String input, DateTime now) {
   }
 
   String? project;
+  var kind = TaskKind.task;
   DateTime? day;
   int? minutes;
   int? defaultMinutes;
@@ -95,6 +100,30 @@ ParsedTask parseTask(String input, DateTime now) {
   if (tag != null) {
     project = tag.group(1)!.replaceAll(RegExp(r'[-_]'), ' ');
     take(RegExp.escape(folded.substring(tag.start, tag.end)));
+  }
+
+  // ---- kind: « idée : … »
+  if (take(r'^ *(idee|tache|question|ressource|lien) ?: ?') case final m?) {
+    kind = switch (m.group(1)) {
+      'idee' => TaskKind.idea,
+      'question' => TaskKind.question,
+      'ressource' || 'lien' => TaskKind.resource,
+      _ => TaskKind.task,
+    };
+  }
+
+  // « @demain », « @lundi 14h »: the @ is only a marker.
+  text = text.replaceAll('@', ' ');
+  folded = folded.replaceAll('@', ' ');
+
+  // « +3j », « +2s », « +1m »: in 3 days, 2 weeks, 1 month.
+  if (take(r'(?<![a-z0-9])\+(\d{1,3}) ?(j|s|m)(?![a-z0-9])') case final m?) {
+    final n = int.parse(m.group(1)!);
+    day = switch (m.group(2)) {
+      'j' => addDays(today, n),
+      's' => addDays(today, 7 * n),
+      _ => DateTime(now.year, now.month + n, now.day),
+    };
   }
 
   // ---- recurrence
@@ -237,6 +266,7 @@ ParsedTask parseTask(String input, DateTime now) {
     minutes: day == null ? null : minutes,
     repeat: day == null ? const Recurrence.none() : repeat,
     project: project,
+    kind: kind,
   );
 }
 
@@ -277,6 +307,6 @@ String _cleanTitle(String text) {
         .trim();
     if (t == before) break;
   }
-  if (t.isEmpty) return text.trim();
+  if (t.isEmpty) return '';
   return t[0].toUpperCase() + t.substring(1);
 }

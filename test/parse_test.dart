@@ -82,4 +82,18 @@ void main() {
     expect(p.repeat, const Recurrence.weekdays());
     expect(p.day, DateTime(2026, 12, 22));
   });
+
+  test('notes, @ markers and short offsets', () {
+    final idea = parseTask('#noxo idée : chasse au curseur @lundi', now);
+    expect(idea.kind, TaskKind.idea);
+    expect(idea.title, 'Chasse au curseur');
+    expect(idea.project, 'noxo');
+    expect(idea.day, DateTime(2026, 12, 28));
+    final q = parseTask('question : quel modèle local ?', now);
+    expect(q.kind, TaskKind.question);
+    expect(q.title, 'Quel modèle local ?');
+    expect(parseTask('Relancer le plombier +3j', now).day, DateTime(2026, 12, 24));
+    expect(parseTask('Devis @25/12 14h', now).minutes, 14 * 60);
+    expect(parseTask('#maison_neuve', now).title, '');
+  });
 }

@@ -158,7 +158,22 @@ DateTime? _parseDay(Object? v) {
   return d == null ? null : DateTime(d.year, d.month, d.day);
 }
 
-/// A to-do: a one-off or recurring task, or a step of a project.
+/// What an item is: something to do, or a note kept with a project.
+enum TaskKind { task, idea, question, resource }
+
+/// "idée", "question"… as typed before « : ».
+const kKindWords = {
+  TaskKind.task: 'tâche',
+  TaskKind.idea: 'idée',
+  TaskKind.question: 'question',
+  TaskKind.resource: 'ressource',
+};
+
+/// Ideas and questions left untouched this long come back « À revoir ».
+const kReviewAfter = Duration(days: 14);
+
+/// A to-do: a one-off or recurring task, or a step of a project; or a note
+/// (idea, question, resource) kept with a project or in the inbox.
 class Task {
   const Task({
     required this.id,
@@ -174,10 +189,16 @@ class Task {
     this.deleted = false,
     this.seenFor,
     this.snoozeUntil,
+    this.kind = TaskKind.task,
   });
 
   final String id;
   final String title;
+
+  /// A task to do, or a note (idea, question, resource).
+  final TaskKind kind;
+
+  bool get isNote => kind != TaskKind.task;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -229,8 +250,10 @@ class Task {
     bool? deleted,
     String? Function()? seenFor,
     DateTime? Function()? snoozeUntil,
+    TaskKind? kind,
   }) => Task(
     id: id,
+    kind: kind ?? this.kind,
     title: title ?? this.title,
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
@@ -259,6 +282,7 @@ class Task {
     if (deleted) 'deleted': true,
     if (seenFor != null) 'seenFor': seenFor,
     if (snoozeUntil != null) 'snoozeUntil': _iso(snoozeUntil),
+    if (kind != TaskKind.task) 'kind': kind.name,
   };
 
   static Task? fromJson(Object? json) {
@@ -287,9 +311,19 @@ class Task {
       deleted: json['deleted'] == true,
       seenFor: seenFor is String ? seenFor : null,
       snoozeUntil: _date(json['snoozeUntil']),
+      kind: TaskKind.values.where((k) => k.name == json['kind']).firstOrNull ?? TaskKind.task,
     );
   }
 }
+
+/// Where a project stands (finished: [Project.finishedAt]).
+enum ProjectStatus { active, upcoming, paused }
+
+const kStatusLabels = {
+  ProjectStatus.active: 'en cours',
+  ProjectStatus.upcoming: 'à venir',
+  ProjectStatus.paused: 'en pause',
+};
 
 /// A project followed over time: its steps are [Task]s with its id.
 class Project {
@@ -301,6 +335,7 @@ class Project {
     this.deadline,
     this.finishedAt,
     this.deleted = false,
+    this.status = ProjectStatus.active,
   });
 
   final String id;
@@ -308,6 +343,9 @@ class Project {
   final DateTime createdAt;
   final DateTime updatedAt;
   final DateTime? deadline;
+
+  /// En cours, à venir or en pause (Noxo only nags about the first).
+  final ProjectStatus status;
 
   /// Marked as finished (kept for the record, out of the active list).
   final DateTime? finishedAt;
@@ -321,8 +359,10 @@ class Project {
     DateTime? Function()? deadline,
     DateTime? Function()? finishedAt,
     bool? deleted,
+    ProjectStatus? status,
   }) => Project(
     id: id,
+    status: status ?? this.status,
     title: title ?? this.title,
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
@@ -339,6 +379,7 @@ class Project {
     if (deadline != null) 'deadline': _dayIso(deadline!),
     if (finishedAt != null) 'finishedAt': _iso(finishedAt),
     if (deleted) 'deleted': true,
+    if (status != ProjectStatus.active) 'status': status.name,
   };
 
   static Project? fromJson(Object? json) {
@@ -356,6 +397,9 @@ class Project {
       deadline: _parseDay(json['deadline']),
       finishedAt: _date(json['finishedAt']),
       deleted: json['deleted'] == true,
+      status:
+          ProjectStatus.values.where((k) => k.name == json['status']).firstOrNull ??
+          ProjectStatus.active,
     );
   }
 }
@@ -449,7 +493,23 @@ class LifeStore {
 
   /// Tasks without a date, outside projects.
   List<Task> someday() =>
-      _sorted(_live.where((t) => !t.done && t.day == null && t.projectId == null));
+      _sorted(_live.where((t) => !t.done && t.day == null && t.projectId == null && !t.isNote));
+
+  /// Notes (ideas, questions, resources) outside projects: the inbox.
+  List<Task> inbox() =>
+      _sorted(_live.where((t) => !t.done && t.day == null && t.projectId == null && t.isNote));
+
+  /// Ideas and questions without a date, untouched for [kReviewAfter]: worth
+  /// a second look (keep or drop).
+  List<Task> toReview(DateTime now) => _sorted(
+    _live.where(
+      (t) =>
+          !t.done &&
+          t.day == null &&
+          (t.kind == TaskKind.idea || t.kind == TaskKind.question) &&
+          now.difference(t.updatedAt) >= kReviewAfter,
+    ),
+  );
 
   /// What was done on the day of [now], in order.
   List<Completion> doneOn(DateTime now) => [
@@ -457,10 +517,12 @@ class LifeStore {
       if (_sameDay(c.at, now)) c,
   ]..sort((a, b) => a.at.compareTo(b.at));
 
-  /// Active projects (not finished), the closest deadline first.
+  /// Projects not finished: en cours, then à venir, then en pause; the
+  /// closest deadline first.
   List<Project> activeProjects() {
     final list = projects.values.where((p) => !p.deleted && !p.finished).toList();
     list.sort((a, b) {
+      if (a.status != b.status) return a.status.index.compareTo(b.status.index);
       final da = a.deadline, db = b.deadline;
       if (da != null && db != null && da != db) return da.compareTo(db);
       if ((da == null) != (db == null)) return da == null ? 1 : -1;
@@ -484,7 +546,7 @@ class LifeStore {
   }
 
   ProjectProgress progress(String projectId) {
-    final list = steps(projectId).where((t) => !t.repeat.repeats).toList();
+    final list = steps(projectId).where((t) => !t.repeat.repeats && !t.isNote).toList();
     final done = list.where((t) => t.done).length;
     return ProjectProgress(
       done: done,
@@ -551,6 +613,7 @@ class LifeStore {
     int? minutes,
     Recurrence repeat = const Recurrence.none(),
     String? projectId,
+    TaskKind kind = TaskKind.task,
   }) {
     var order = 0;
     if (projectId != null) {
@@ -568,6 +631,7 @@ class LifeStore {
       repeat: day == null ? const Recurrence.none() : repeat,
       projectId: projectId,
       order: order,
+      kind: kind,
     );
     tasks[task.id] = task;
     return task;
@@ -632,6 +696,13 @@ class LifeStore {
     final t = tasks[id];
     if (t == null || title.trim().isEmpty) return;
     tasks[id] = t.copyWith(updatedAt: now, title: title.trim());
+  }
+
+  /// « Garder » a note to review: it leaves « À revoir » for a while.
+  void keep(String id, DateTime now) {
+    final t = tasks[id];
+    if (t == null) return;
+    tasks[id] = t.copyWith(updatedAt: now);
   }
 
   void deleteTask(String id, DateTime now) {
@@ -700,6 +771,12 @@ class LifeStore {
       updatedAt: now,
       deadline: () => deadline == null ? null : dateOnly(deadline),
     );
+  }
+
+  void setStatus(String projectId, DateTime now, ProjectStatus status) {
+    final p = projects[projectId];
+    if (p == null) return;
+    projects[projectId] = p.copyWith(updatedAt: now, status: status);
   }
 
   void finishProject(String projectId, DateTime now, {bool finished = true}) {

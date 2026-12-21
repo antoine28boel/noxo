@@ -108,6 +108,8 @@ List<String> projectNotes(LifeStore store, DateTime now) {
   final notes = <String>[];
   final today = dateOnly(now);
   for (final p in store.activeProjects()) {
+    // Projects to come or on pause are left in peace.
+    if (p.status != ProjectStatus.active) continue;
     final progress = store.progress(p.id);
     final deadline = p.deadline;
     if (deadline != null) {

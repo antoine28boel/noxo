@@ -32,7 +32,7 @@ class _QuickAddState extends State<QuickAdd> {
   }
 
   void _submit() {
-    if (widget.life.addFromText(_text.text, projectId: widget.projectId) != null) {
+    if (widget.life.addFromText(_text.text, projectId: widget.projectId)) {
       _text.clear();
       setState(() {});
     }
@@ -46,15 +46,17 @@ class _QuickAddState extends State<QuickAdd> {
     final p = parseTask(text, now);
     String? project;
     if (widget.projectId == null && p.project != null) {
-      project = widget.life.store.findProject(p.project!)?.title;
+      project = widget.life.store.findProject(p.project!)?.title ?? '${p.project} (nouveau)';
     }
-    return understoodLabel(
-      day: p.day,
-      minutes: p.minutes,
-      repeat: p.repeat,
-      project: project,
-      now: now,
-    );
+    final kind = p.kind == TaskKind.task ? '' : '${kKindWords[p.kind]}, ';
+    return kind +
+        understoodLabel(
+          day: p.day,
+          minutes: p.minutes,
+          repeat: p.repeat,
+          project: project,
+          now: now,
+        );
   }
 
   @override
@@ -130,6 +132,7 @@ class TaskTile extends StatelessWidget {
     final project = task.projectId == null ? null : life.store.projects[task.projectId];
     final late = !done && task.day != null && dateOnly(task.day!).isBefore(dateOnly(now));
     final sub = [
+      if (task.isNote) kKindWords[task.kind]!,
       if (when.isNotEmpty) when,
       if (showProject && project != null) project.title,
     ].join(' · ');
@@ -459,6 +462,8 @@ class TasksView extends StatelessWidget {
     final today = s.dueToday(now);
     final upcoming = s.upcoming(now);
     final someday = s.someday();
+    final review = s.toReview(now);
+    final inbox = s.inbox().where((t) => !review.contains(t)).toList();
     final done = s.doneOn(now);
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
@@ -487,6 +492,30 @@ class TasksView extends StatelessWidget {
             title: 'Un jour',
             children: [for (final t in someday) TaskTile(life: life, task: t)],
           ),
+        if (review.isNotEmpty)
+          PanelSection(
+            title: 'À revoir',
+            children: [
+              const Text(
+                'Idées et questions qui n\'ont pas bougé depuis deux semaines.',
+                style: TextStyle(color: panelMuted, fontSize: 12),
+              ),
+              for (final t in review)
+                Row(
+                  children: [
+                    Expanded(
+                      child: TaskTile(life: life, task: t),
+                    ),
+                    PanelButton(label: 'Garder', onTap: () => life.keep(t.id)),
+                  ],
+                ),
+            ],
+          ),
+        if (inbox.isNotEmpty)
+          PanelSection(
+            title: 'Boîte à idées',
+            children: [for (final t in inbox) TaskTile(life: life, task: t)],
+          ),
         if (done.isNotEmpty)
           PanelSection(
             title: 'Fait aujourd\'hui',
@@ -502,7 +531,9 @@ class TasksView extends StatelessWidget {
           padding: EdgeInsets.only(top: 4, left: 4),
           child: Text(
             'Astuces : « chaque lundi 18h », « le 5 de chaque mois », « dans 2 heures », '
-            '« #projet » pour l\'ajouter à un projet. Double-clic sur une tâche pour la renommer.',
+            '« #projet » pour le ranger dans un projet (créé s\'il n\'existe pas), '
+            '« idée : », « question : », « ressource : » pour une note. '
+            'Double-clic sur une tâche pour la renommer.',
             style: TextStyle(color: panelMuted, fontSize: 11),
           ),
         ),
@@ -644,6 +675,14 @@ class _ProjectsViewState extends State<ProjectsView> {
                           style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                         ),
                       ),
+                      if (p.status != ProjectStatus.active)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: Text(
+                            kStatusLabels[p.status]!,
+                            style: const TextStyle(color: panelMuted, fontSize: 12),
+                          ),
+                        ),
                       if (deadline != null)
                         Text(
                           dayLabel(deadline, now),
@@ -724,6 +763,25 @@ class _ProjectsViewState extends State<ProjectsView> {
                           final t = await askText(context, title: 'Renommer', initial: p.title);
                           if (t != null) life.renameProject(p.id, t);
                         },
+                      ),
+                      PopupMenuButton<ProjectStatus>(
+                        tooltip: 'Statut',
+                        onSelected: (status) => life.setStatus(p.id, status),
+                        itemBuilder: (_) => [
+                          for (final st in ProjectStatus.values)
+                            CheckedPopupMenuItem(
+                              value: st,
+                              checked: p.status == st,
+                              child: Text(kStatusLabels[st]!),
+                            ),
+                        ],
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                          child: Text(
+                            'Statut : ${kStatusLabels[p.status]}',
+                            style: const TextStyle(color: panelAccent),
+                          ),
+                        ),
                       ),
                       PanelButton(label: 'Terminé', onTap: () => life.finishProject(p.id)),
                       PanelButton(
