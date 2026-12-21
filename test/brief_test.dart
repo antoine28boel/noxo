@@ -41,10 +41,9 @@ void main() {
               end: DateTime(2026, 11, 13, 19),
               allDay: false),
         ],
-        tasks: const ['Appeler la banque', 'Courses', 'Lessive'],
       );
       expect(
-        offlineBrief(data, morning),
+        offlineBrief(data, morning, tasks: const ['Appeler la banque', 'Courses', 'Lessive']),
         'Bonjour ! Prochain rendez-vous à 10:00 : Dentiste. '
         'Pense au parapluie. 3 tâches t\'attendent.',
       );
@@ -65,8 +64,8 @@ void main() {
             start: DateTime(2026, 11, 13),
             end: DateTime(2026, 11, 14),
             allDay: true),
-      ], tasks: const ['maïs']);
-      expect(offlineBrief(data, DateTime(2026, 11, 13, 20)),
+      ]);
+      expect(offlineBrief(data, DateTime(2026, 11, 13, 20), tasks: const ['maïs']),
           'Bonsoir ! Pas de rendez-vous à heure fixe. Une tâche t\'attend.');
     });
   });
@@ -82,12 +81,17 @@ void main() {
             allDay: false,
             calendar: 'Perso'),
       ],
-      tasks: const ['Courses'],
     );
-    final text = briefInstructions(data, morning);
+    final text = briefInstructions(
+      data,
+      morning,
+      tasks: const ['Courses'],
+      notes: const ['Projet « Garage » : rien depuis 9 jours.'],
+    );
     expect(text, contains('Date : vendredi 13 novembre, il est 08:30.'));
     expect(text, contains('Agenda : 10:00 – 11:00 — Dentiste (Perso).'));
     expect(text, contains('Tâche à faire : Courses.'));
+    expect(text, contains('Projet « Garage » : rien depuis 9 jours.'));
   });
 
   test('parseAiTaskText', () {

@@ -81,6 +81,10 @@ class NoxoBrain {
   /// Noxo holds an envelope: he has news waiting for your answer.
   bool carrying = false;
 
+  /// A task's time has come: Noxo comes to the active window, taps on it
+  /// and paces until the user answers.
+  bool reminding = false;
+
   /// True while Noxo swoops on the cursor.
   bool hunting = false;
 
@@ -130,6 +134,8 @@ class NoxoBrain {
   double _nextBlink = 3;
   double _blinkUntil = 0;
   double _happyUntil = 0;
+  double _cheerUntil = 0;
+  double _nextNag = 0;
   double _coveredFor = 0;
   double _flapPhase = 0;
   double _recoverAt = 0.35;
@@ -325,6 +331,19 @@ class NoxoBrain {
     _setState(NoxoState.dragged);
   }
 
+  /// A task was checked: Noxo rejoices (happy eyes, flapping wings).
+  void cheer() {
+    sleeping = false;
+    _happyUntil = _t + 2.5;
+    _cheerUntil = _t + 1.6;
+  }
+
+  bool get _cheering => _t < _cheerUntil;
+
+  /// Taps on the window, in bursts, while he reminds a task.
+  bool get _tapping =>
+      reminding && state == NoxoState.perched && perch?.handle != null && (_t % 3) < 0.9;
+
   /// Brings Noxo back near [at] (tray menu "Rappeler Noxo").
   void recall(Desktop d, Offset at) {
     sleeping = false;
@@ -348,6 +367,8 @@ class NoxoBrain {
         hunting ||
         _pecking ||
         _pushing ||
+        _cheering ||
+        _tapping ||
         _petAmount > 0 ||
         featherPos != null ||
         _nestPress != null ||
@@ -356,6 +377,7 @@ class NoxoBrain {
         (_retract > 0 && _retract < 1);
     if (moving) return 60;
     if (sleeping) return 5;
+    if (reminding) return 30;
     // His eyes follow the cursor: smooth enough while it moves.
     return _cursorStill < 1 ? 30 : 8;
   }
@@ -497,6 +519,20 @@ class NoxoBrain {
     }
 
     if (sleeping) return;
+
+    // A reminder: to the active window, then paces along it.
+    if (reminding) {
+      if (_t >= _nextNag) {
+        _nextNag = _t + 5 + _rng.nextDouble() * 4;
+        final fg = d.foregroundWindow();
+        if (fg != null && fg != p.handle && d.isPerchable(fg)) {
+          _takeOff(d);
+        } else if (p.handle != null) {
+          _hopAlong(d);
+        }
+      }
+      return;
+    }
 
     // Espiègle: follows the window you switch to.
     final followAt = _followAt;
@@ -878,15 +914,20 @@ class NoxoBrain {
       ..retract = _retract
       ..nestBottom = nestBottom
       ..happy = _t < _happyUntil
-      ..carrying = carrying
+      ..carrying = carrying || reminding
+      ..alert = reminding
       ..surprised = falling || dragged
       ..eyeOpen = sleeping ? 0 : (_t < _blinkUntil ? 0.05 : 1)
       ..look = (sleeping || falling)
           ? Offset.zero
           : (_pecking ? const Offset(-0.8, 0.7) : _look)
       ..headTurn = sleeping ? 0 : _headTurn
-      ..wingSpread = flying || leavingNest ? 0.9 : (falling ? 1.0 : (dragged ? 0.35 : 0))
-      ..wingFlap = (flying || falling || leavingNest) ? math.sin(_flapPhase) * 0.55 : 0
+      ..wingSpread = flying || leavingNest
+          ? 0.9
+          : (falling ? 1.0 : (dragged ? 0.35 : (_cheering ? 0.7 : 0)))
+      ..wingFlap = (flying || falling || leavingNest)
+          ? math.sin(_flapPhase) * 0.55
+          : (_cheering ? math.sin(_t * 20) * 0.45 : 0)
       ..feetTucked = flying
       ..tilt = flying
           ? (vel.dx / (900 * _px)).clamp(-0.35, 0.35)
@@ -894,6 +935,8 @@ class NoxoBrain {
               ? math.sin(_t * 6) * 0.12
               : _pecking
                   ? -0.5 * math.max(0.0, math.sin(_stateTime * 11))
-                  : (_pushing ? _pushDir * 0.2 : 0.0);
+                  : _pushing
+                      ? _pushDir * 0.2
+                      : (_tapping ? -0.4 * math.max(0.0, math.sin(_t * 12)) : 0.0);
   }
 }

@@ -104,6 +104,16 @@ class OwlPainter extends CustomPainter {
     final rrect = RRect.fromRectAndRadius(rect, Radius.circular(rect.height / 2));
 
     canvas.drawRRect(rrect, _fill(_night));
+    if (pose.alert) {
+      // A reminder waits: an amber light pulses at the end of the island.
+      final pulse = 0.55 + 0.45 * math.sin(pose.time * 5);
+      final r = rect.height > 8 ? 3.5 : 2.0;
+      canvas.drawCircle(
+        Offset(rect.right - rect.height / 2, rect.center.dy),
+        r,
+        _fill(_iris.withValues(alpha: pulse)),
+      );
+    }
     // His eyes light up in the dark once the slot has widened, and go out
     // when the island pulls back to a line.
     final w = widenProgress(a) * (1 - pose.retract);

@@ -1,4 +1,5 @@
-// What Noxo knows about today: agenda, weather, tasks.
+// What Noxo knows about today from Home Assistant: agenda and weather.
+// (Tasks are Noxo's own, see lib/life.)
 //
 // Pure Dart: parsing of Home Assistant's answers and the offline cache
 // format, so it can be tested without a network.
@@ -81,19 +82,16 @@ class TodayData {
     required this.fetchedAt,
     this.weather,
     this.events = const [],
-    this.tasks = const [],
   });
 
   final DateTime fetchedAt;
   final WeatherNow? weather;
   final List<AgendaEvent> events;
-  final List<String> tasks;
 
   Map<String, Object?> toJson() => {
         'fetchedAt': fetchedAt.toUtc().toIso8601String(),
         'weather': weather?.toJson(),
         'events': [for (final e in events) e.toJson()],
-        'tasks': tasks,
       };
 
   static TodayData? fromJson(Object? json) {
@@ -103,7 +101,6 @@ class TodayData {
     final at = DateTime.tryParse(fetchedAt);
     if (at == null) return null;
     final events = json['events'];
-    final tasks = json['tasks'];
     return TodayData(
       fetchedAt: at.toLocal(),
       weather: WeatherNow.fromJson(json['weather']),
@@ -112,30 +109,23 @@ class TodayData {
           for (final e in events)
             ?AgendaEvent.fromJson(e),
       ],
-      tasks: [
-        if (tasks is List)
-          for (final t in tasks)
-            if (t is String) t,
-      ],
     );
   }
 }
 
 /// The Home Assistant entities Noxo reads, found in `/api/states`.
 class HaEntities {
-  const HaEntities({this.calendars = const {}, this.todos = const {}, this.weather});
+  const HaEntities({this.calendars = const {}, this.weather});
 
   /// entity_id → friendly name.
   final Map<String, String> calendars;
-  final Map<String, String> todos;
   final WeatherNow? weather;
 }
 
-/// Finds calendars, to-do lists and the first weather entity in the answer
+/// Finds calendars and the first weather entity in the answer
 /// of `/api/states`.
 HaEntities discoverEntities(Object? states) {
   final calendars = <String, String>{};
-  final todos = <String, String>{};
   WeatherNow? weather;
   if (states is! List) return const HaEntities();
   for (final s in states) {
@@ -147,8 +137,6 @@ HaEntities discoverEntities(Object? states) {
     final name = friendly is String ? friendly : id;
     if (id.startsWith('calendar.')) {
       calendars[id] = name;
-    } else if (id.startsWith('todo.')) {
-      todos[id] = name;
     } else if (id.startsWith('weather.') && weather == null) {
       final state = s['state'];
       if (state is! String || state == 'unavailable' || state == 'unknown') continue;
@@ -161,7 +149,7 @@ HaEntities discoverEntities(Object? states) {
       );
     }
   }
-  return HaEntities(calendars: calendars, todos: todos, weather: weather);
+  return HaEntities(calendars: calendars, weather: weather);
 }
 
 DateTime? _when(Object? value) {
@@ -202,27 +190,6 @@ void sortEvents(List<AgendaEvent> events) {
     final byStart = a.start.compareTo(b.start);
     return byStart != 0 ? byStart : a.title.compareTo(b.title);
   });
-}
-
-/// Reads the answer of the `todo.get_items` service for [entityId]: the
-/// summaries of the items still to do.
-List<String> parseTodoItems(Object? json, String entityId) {
-  final tasks = <String>[];
-  if (json is! Map) return tasks;
-  final response = json['service_response'];
-  if (response is! Map) return tasks;
-  final list = response[entityId];
-  final items = list is Map ? list['items'] : null;
-  if (items is! List) return tasks;
-  for (final item in items) {
-    if (item is! Map) continue;
-    final summary = item['summary'];
-    final status = item['status'];
-    if (summary is! String || summary.trim().isEmpty) continue;
-    if (status is String && status != 'needs_action') continue;
-    tasks.add(summary.trim());
-  }
-  return tasks;
 }
 
 const _conditions = {

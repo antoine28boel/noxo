@@ -66,7 +66,7 @@ class HaClient {
     }
   }
 
-  /// Fetches today's agenda, the weather and the tasks still to do.
+  /// Fetches today's agenda and the weather.
   Future<TodayData> fetchToday(DateTime now) async {
     final found = discoverEntities(await _request('GET', _uri('/api/states')));
 
@@ -88,32 +88,26 @@ class HaClient {
     }
     sortEvents(events);
 
-    final tasks = <String>[];
-    for (final todo in found.todos.keys) {
-      try {
-        final json = await _request(
-          'POST',
-          _uri('/api/services/todo/get_items', const {'return_response': ''}),
-          body: {'entity_id': todo, 'status': 'needs_action'},
-        );
-        tasks.addAll(parseTodoItems(json, todo));
-      } on HaException {
-        // Same for a broken list.
-      }
-    }
-
-    return TodayData(fetchedAt: now, weather: found.weather, events: events, tasks: tasks);
+    return TodayData(fetchedAt: now, weather: found.weather, events: events);
   }
 
   /// Asks Home Assistant's AI (its default "AI task" entity) to write the
   /// morning brief. Null when no AI is set up or it fails: Noxo then writes
   /// it himself.
-  Future<String?> aiBrief(TodayData data, DateTime now) async {
+  Future<String?> aiBrief(
+    TodayData data,
+    DateTime now, {
+    List<String> tasks = const [],
+    List<String> notes = const [],
+  }) async {
     try {
       final json = await _request(
         'POST',
         _uri('/api/services/ai_task/generate_data', const {'return_response': ''}),
-        body: {'task_name': 'Brief du matin de Noxo', 'instructions': briefInstructions(data, now)},
+        body: {
+          'task_name': 'Brief du matin de Noxo',
+          'instructions': briefInstructions(data, now, tasks: tasks, notes: notes),
+        },
         timeout: const Duration(seconds: 60),
       );
       return parseAiTaskText(json);

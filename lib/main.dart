@@ -13,6 +13,8 @@ import 'assistant/brief.dart';
 import 'assistant/ha_client.dart';
 import 'assistant/today.dart';
 import 'assistant/today_panel.dart';
+import 'life/life_controller.dart';
+import 'life/review.dart';
 import 'noxo/brain.dart';
 import 'noxo/feather.dart';
 import 'noxo/noxo_view.dart';
@@ -71,15 +73,31 @@ Future<void> main(List<String> args) async {
   desktop.setFeatherImage(feather.bgra, feather.width, feather.height);
   brain.spawn(desktop, desktop.cursor());
 
-  runApp(NoxoApp(brain: brain, desktop: desktop, prefs: prefs));
+  final life = LifeController.fromSaved(
+    prefs.getString('life'),
+    save: (json) => prefs.setString('life', json),
+  );
+  life.tick();
+  life.onCompleted = brain.cheer;
+
+  runApp(NoxoApp(brain: brain, desktop: desktop, prefs: prefs, life: life));
 }
 
 class NoxoApp extends StatefulWidget {
-  const NoxoApp({super.key, required this.brain, required this.desktop, required this.prefs});
+  const NoxoApp({
+    super.key,
+    required this.brain,
+    required this.desktop,
+    required this.prefs,
+    required this.life,
+  });
 
   final NoxoBrain brain;
   final WinDesktop desktop;
   final SharedPreferences prefs;
+
+  /// Noxo's own tasks and projects.
+  final LifeController life;
 
   @override
   State<NoxoApp> createState() => _NoxoAppState();
@@ -111,6 +129,15 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
   bool _briefing = false;
   DateTime? _lastBriefTry;
   Timer? _briefTimer;
+
+  // Reminders and evening review.
+  int _reminderCount = 0;
+  Timer? _lifeTimer;
+
+  /// Day ([dayKey]) of the last evening review brought, and whether it was read.
+  String? get _eveningDay => widget.prefs.getString('evening_day');
+  bool get _eveningRead => widget.prefs.getBool('evening_read') ?? true;
+  bool get _eveningToday => _eveningDay == dayKey(DateTime.now());
 
   String get _haUrl => widget.prefs.getString('ha_url') ?? '';
   String get _haToken => widget.prefs.getString('ha_token') ?? '';
@@ -163,10 +190,56 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     return brief != null && brief.day == dayKey(DateTime.now()) ? brief : null;
   }
 
-  /// Noxo holds an envelope while he has news: an update or an unread brief.
+  /// Noxo holds an envelope while he has news: an update, an unread brief
+  /// or evening review.
   void _updateCarrying() {
     final brief = _todayBrief;
-    widget.brain.carrying = _update != null || (brief != null && !brief.read);
+    widget.brain.carrying =
+        _update != null || (brief != null && !brief.read) || (_eveningToday && !_eveningRead);
+  }
+
+  /// Checked often: missed recurring tasks, reminders whose time has come,
+  /// the evening review.
+  Future<void> _checkLife() async {
+    final life = widget.life;
+    life.tick();
+    final now = DateTime.now();
+    final reminders = life.store.reminders(now);
+    widget.brain.reminding = reminders.isNotEmpty;
+    if (reminders.length != _reminderCount) {
+      _reminderCount = reminders.length;
+      await trayManager.setToolTip(
+        reminders.isEmpty ? 'Noxo veille' : "Noxo : c'est l'heure — ${reminders.first.title}",
+      );
+      await _refreshMenu();
+      if (mounted) setState(() {});
+    }
+
+    // The evening review, brought when someone is there, if the day had tasks.
+    if (eveningDue(now, _eveningDay) &&
+        !widget.brain.sleeping &&
+        widget.desktop.idleMillis() < 60000) {
+      final s = life.store;
+      final busy =
+          s.doneOn(now).isNotEmpty ||
+          s.dueToday(now).isNotEmpty ||
+          s.overdue(now).isNotEmpty ||
+          s.activeProjects().isNotEmpty;
+      if (busy) {
+        await widget.prefs.setString('evening_day', dayKey(now));
+        await widget.prefs.setBool('evening_read', _panelOpen);
+        _updateCarrying();
+        await _refreshMenu();
+        if (mounted) setState(() {});
+      }
+    }
+  }
+
+  Future<void> _markEveningRead() async {
+    if (!_eveningToday || _eveningRead) return;
+    await widget.prefs.setBool('evening_read', true);
+    _updateCarrying();
+    await _refreshMenu();
   }
 
   /// At the first sign of life of the day, Noxo fetches the day and brings
@@ -175,7 +248,7 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     // Yesterday's unread brief is no longer news.
     _updateCarrying();
     final now = DateTime.now();
-    if (!_haConfigured || _briefing) return;
+    if (_briefing) return;
     if (!briefDue(now, _brief?.day)) return;
     // Someone must be there to receive it.
     if (widget.brain.sleeping || widget.desktop.idleMillis() > 60000) return;
@@ -184,12 +257,26 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     _lastBriefTry = now;
     _briefing = true;
     try {
-      await _refreshToday();
-      final data = _today;
-      // Without today's data (Home Assistant unreachable), try again later.
-      if (data == null || !isFromToday(data, now)) return;
-      final ai = await HaClient(_haUrl, _haToken).aiBrief(data, now);
-      final brief = Brief(day: dayKey(now), text: ai ?? offlineBrief(data, now), byAi: ai != null);
+      final tasks = briefTasks(widget.life.store, now);
+      final notes = projectNotes(widget.life.store, now);
+      String? ai;
+      TodayData data;
+      if (_haConfigured) {
+        await _refreshToday();
+        final today = _today;
+        // Without today's data (Home Assistant unreachable), try again later.
+        if (today == null || !isFromToday(today, now)) return;
+        data = today;
+        ai = await HaClient(_haUrl, _haToken).aiBrief(data, now, tasks: tasks, notes: notes);
+      } else {
+        // Without Home Assistant, Noxo still brings the day's tasks.
+        data = TodayData(fetchedAt: now);
+      }
+      final brief = Brief(
+        day: dayKey(now),
+        text: ai ?? offlineBrief(data, now, tasks: tasks, notes: notes),
+        byAi: ai != null,
+      );
       _brief = brief;
       await widget.prefs.setString('brief', jsonEncode(brief.toJson()));
       if (!mounted) return;
@@ -243,6 +330,7 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     setState(() => _panelOpen = true);
     _watchOutsideClick();
     unawaited(_markBriefRead());
+    unawaited(_markEveningRead());
     unawaited(_refreshToday());
   }
 
@@ -284,7 +372,11 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     // Lets the installer that started this Noxo finish before cleaning up.
     _cleanUpdate = Timer(const Duration(seconds: 30), cleanUpdate);
     _briefTimer = Timer.periodic(const Duration(minutes: 1), (_) => _checkBrief());
+    _lifeTimer = Timer.periodic(const Duration(seconds: 20), (_) => _checkLife());
+    _firstLife = Timer(const Duration(seconds: 3), _checkLife);
   }
+
+  Timer? _firstLife;
 
   Timer? _firstToday;
 
@@ -385,9 +477,7 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
       MenuItem.separator(),
       MenuItem.checkbox(
           key: 'work', label: 'Nichoir (mode travail)', checked: widget.brain.workMode),
-      MenuItem(
-          key: 'today',
-          label: _todayBrief?.read == false ? "Aujourd'hui (brief à lire)" : "Aujourd'hui"),
+      MenuItem(key: 'today', label: _openLabel),
       MenuItem(key: 'recall', label: 'Rappeler Noxo'),
       MenuItem.checkbox(
           key: 'startup', label: 'Lancer au démarrage de Windows', checked: _startup),
@@ -396,6 +486,14 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
       MenuItem.separator(),
       MenuItem(key: 'quit', label: 'Quitter'),
     ]));
+  }
+
+  /// "Ouvrir Noxo", with what is waiting.
+  String get _openLabel {
+    if (_reminderCount > 0) return "Ouvrir Noxo (c'est l'heure)";
+    if (_eveningToday && !_eveningRead) return 'Ouvrir Noxo (bilan du soir)';
+    if (_todayBrief?.read == false) return 'Ouvrir Noxo (brief à lire)';
+    return 'Ouvrir Noxo';
   }
 
   static const _prankLabels = {
@@ -472,6 +570,8 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
     _todayTimer?.cancel();
     _firstToday?.cancel();
     _briefTimer?.cancel();
+    _lifeTimer?.cancel();
+    _firstLife?.cancel();
     _cleanUpdate?.cancel();
     _outsideClick?.cancel();
     trayManager.removeListener(this);
@@ -493,8 +593,10 @@ class _NoxoAppState extends State<NoxoApp> with TrayListener {
         body: _panelOpen
             ? TodayPanel(
                 now: DateTime.now(),
+                life: widget.life,
                 data: _today,
                 brief: _todayBrief,
+                showEvening: _eveningToday,
                 status: _todayStatus,
                 configured: _haConfigured,
                 haUrl: _haUrl,

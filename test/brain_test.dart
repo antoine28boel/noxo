@@ -433,4 +433,40 @@ void main() {
     run(b, d, 0.5);
     expect(b.pose.retract, 1);
   });
+
+  test('a reminder brings him to the active window, tapping', () {
+    d.windows[2] = const Rect.fromLTWH(100, 200, 600, 400);
+    b.spawn(d, const Offset(800, 500));
+    run(b, d, 6);
+    expect(b.perch?.handle, 1);
+    d.foreground = 2;
+    b.reminding = true;
+    run(b, d, 12);
+    expect(b.state, NoxoState.perched);
+    expect(b.perch?.handle, 2);
+    expect(b.pose.carrying, isTrue);
+    // Taps on the window in bursts.
+    final tilts = <double>[];
+    for (var i = 0; i < 180; i++) {
+      b.update(1 / 60, d);
+      tilts.add(b.pose.tilt);
+    }
+    expect(tilts.any((t) => t < -0.2), isTrue);
+    b.reminding = false;
+    run(b, d, 0.1);
+    expect(b.pose.carrying, isFalse);
+  });
+
+  test('cheers when a task is checked', () {
+    b.spawn(d, const Offset(800, 500));
+    run(b, d, 6);
+    b.cheer();
+    run(b, d, 0.3);
+    expect(b.pose.happy, isTrue);
+    expect(b.pose.wingSpread, greaterThan(0));
+    expect(b.frameRate, 60);
+    run(b, d, 3);
+    expect(b.pose.happy, isFalse);
+    expect(b.pose.wingSpread, 0);
+  });
 }

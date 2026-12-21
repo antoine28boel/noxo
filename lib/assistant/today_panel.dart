@@ -1,25 +1,27 @@
 import 'package:flutter/material.dart';
 
+import '../life/life_controller.dart';
+import '../life/life_views.dart';
 import 'brief.dart';
+import 'panel_theme.dart';
 import 'today.dart';
 
 /// Size of the panel window, in logical pixels.
-const kPanelSize = Size(380, 540);
+const kPanelSize = Size(400, 600);
 
-const _background = Color(0xFF2B211A);
-const _card = Color(0xFF3A2D23);
-const _text = Color(0xFFF5E9D3);
-const _muted = Color(0xFFBFAE95);
-const _accent = Color(0xFFF2B53A);
+/// Tabs of the panel.
+enum PanelTab { today, tasks, projects }
 
-/// The "Aujourd'hui" panel: weather, agenda and tasks read from Home
-/// Assistant, plus the form to connect to it.
+/// Noxo's panel: the day (brief, reminders, agenda, tasks, evening review),
+/// all the tasks, the projects, and the Home Assistant settings.
 class TodayPanel extends StatefulWidget {
   const TodayPanel({
     super.key,
     required this.now,
+    required this.life,
     required this.data,
     this.brief,
+    required this.showEvening,
     required this.status,
     required this.configured,
     required this.haUrl,
@@ -30,11 +32,17 @@ class TodayPanel extends StatefulWidget {
 
   final DateTime now;
 
-  /// Last data fetched (possibly from the offline cache), or null.
+  /// Noxo's own tasks and projects.
+  final LifeController life;
+
+  /// Last data fetched from Home Assistant (possibly the offline cache).
   final TodayData? data;
 
   /// Today's brief, if Noxo has brought one.
   final Brief? brief;
+
+  /// Whether the evening review is shown (from the evening on).
+  final bool showEvening;
 
   /// One line about freshness: "À jour à 09:12", "Hors ligne…".
   final String status;
@@ -55,7 +63,8 @@ class TodayPanel extends StatefulWidget {
 }
 
 class _TodayPanelState extends State<TodayPanel> {
-  late bool _settings = !widget.configured;
+  bool _settings = false;
+  PanelTab _tab = PanelTab.today;
   late final _url = TextEditingController(text: widget.haUrl);
   final _token = TextEditingController();
   bool _saving = false;
@@ -90,17 +99,29 @@ class _TodayPanelState extends State<TodayPanel> {
     return Padding(
       padding: const EdgeInsets.all(6),
       child: Material(
-        color: _background,
+        color: kPanelBackground,
         borderRadius: BorderRadius.circular(18),
         clipBehavior: Clip.antiAlias,
         child: DefaultTextStyle(
-          style: const TextStyle(color: _text, fontSize: 14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _header(),
-              Expanded(child: _settings ? _settingsForm() : _today()),
-            ],
+          style: const TextStyle(color: kPanelText, fontSize: 14),
+          child: ListenableBuilder(
+            listenable: widget.life,
+            builder: (context, _) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _header(),
+                if (!_settings) _tabs(),
+                Expanded(
+                  child: _settings
+                      ? _settingsForm()
+                      : switch (_tab) {
+                          PanelTab.today => _today(),
+                          PanelTab.tasks => TasksView(life: widget.life),
+                          PanelTab.projects => ProjectsView(life: widget.life),
+                        },
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -109,26 +130,71 @@ class _TodayPanelState extends State<TodayPanel> {
 
   Widget _header() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 12, 6, 6),
+      padding: const EdgeInsets.fromLTRB(18, 12, 6, 2),
       child: Row(
         children: [
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(_settings ? 'Home Assistant' : "Aujourd'hui",
-                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
-                Text(frenchDate(widget.now), style: const TextStyle(color: _muted)),
+                Text(
+                  _settings ? 'Home Assistant' : 'Noxo',
+                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                ),
+                Text(frenchDate(widget.now), style: const TextStyle(color: kPanelMuted)),
               ],
             ),
           ),
-          if (!_settings && widget.configured)
-            _HeaderButton(label: 'Actualiser', onTap: widget.onRefresh),
-          _HeaderButton(
+          if (!_settings && widget.configured && _tab == PanelTab.today)
+            PanelButton(label: 'Actualiser', onTap: widget.onRefresh),
+          PanelButton(
             label: _settings ? 'Retour' : 'Réglages',
             onTap: () => setState(() => _settings = !_settings),
           ),
-          _HeaderButton(label: 'Fermer', onTap: widget.onClose),
+          PanelButton(label: 'Fermer', onTap: widget.onClose),
+        ],
+      ),
+    );
+  }
+
+  Widget _tabs() {
+    final now = widget.life.now;
+    final pending = widget.life.store.overdue(now).length + widget.life.store.dueToday(now).length;
+    final labels = {
+      PanelTab.today: "Aujourd'hui",
+      PanelTab.tasks: pending > 0 ? 'Tâches ($pending)' : 'Tâches',
+      PanelTab.projects: 'Projets',
+    };
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+      child: Row(
+        children: [
+          for (final tab in PanelTab.values)
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: Material(
+                  color: _tab == tab ? kPanelCard : Colors.transparent,
+                  borderRadius: BorderRadius.circular(8),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => setState(() => _tab = tab),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 7),
+                      child: Text(
+                        labels[tab]!,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: _tab == tab ? kPanelAccent : kPanelMuted,
+                          fontWeight: _tab == tab ? FontWeight.w700 : FontWeight.w500,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -137,46 +203,43 @@ class _TodayPanelState extends State<TodayPanel> {
   Widget _today() {
     final data = widget.data;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
       children: [
-        Padding(
-          padding: const EdgeInsets.only(left: 4, bottom: 8),
-          child: Text(widget.status, style: const TextStyle(color: _muted, fontSize: 12)),
-        ),
-        if (widget.brief case final brief?)
-          _Section(title: 'Brief', children: [
-            Text(brief.text, style: const TextStyle(height: 1.4)),
-            if (brief.byAi)
-              const Padding(
-                padding: EdgeInsets.only(top: 6),
-                child: Text('Rédigé par l\'IA de Home Assistant',
-                    style: TextStyle(color: _muted, fontSize: 11)),
-              ),
-          ]),
-        if (!widget.configured)
-          const _Section(title: 'Connexion', children: [
-            Text('Noxo n\'est pas encore relié à Home Assistant. Ouvre « Réglages ».'),
-          ])
-        else if (data == null)
-          const _Section(title: 'En attente', children: [
-            Text('Aucune donnée pour l\'instant.'),
-          ])
-        else ...[
+        if (widget.status.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 8),
+            child: Text(widget.status, style: const TextStyle(color: kPanelMuted, fontSize: 12)),
+          ),
+        ReminderCards(life: widget.life),
+        if (widget.showEvening) EveningCard(life: widget.life),
+        if (widget.brief case final brief? when !widget.showEvening)
+          PanelSection(
+            title: 'Brief',
+            children: [
+              Text(brief.text, style: const TextStyle(height: 1.4)),
+              if (brief.byAi)
+                const Padding(
+                  padding: EdgeInsets.only(top: 6),
+                  child: Text(
+                    'Rédigé par l\'IA de Home Assistant',
+                    style: TextStyle(color: kPanelMuted, fontSize: 11),
+                  ),
+                ),
+            ],
+          ),
+        TodayTasks(life: widget.life),
+        ProjectsDigest(life: widget.life, onOpen: () => setState(() => _tab = PanelTab.projects)),
+        if (widget.configured && data != null) ...[
           if (data.weather != null)
-            _Section(title: 'Météo', children: [Text(weatherLabel(data.weather!))]),
-          _Section(title: 'Agenda', children: [
-            if (data.events.isEmpty) const Text('Rien de prévu.', style: TextStyle(color: _muted)),
-            for (final e in data.events) _EventRow(event: e),
-          ]),
-          _Section(title: 'Tâches', children: [
-            if (data.tasks.isEmpty)
-              const Text('Aucune tâche en attente.', style: TextStyle(color: _muted)),
-            for (final t in data.tasks)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 2),
-                child: Text('•  $t'),
-              ),
-          ]),
+            PanelSection(title: 'Météo', children: [Text(weatherLabel(data.weather!))]),
+          PanelSection(
+            title: 'Agenda',
+            children: [
+              if (data.events.isEmpty)
+                const Text('Rien de prévu.', style: TextStyle(color: kPanelMuted)),
+              for (final e in data.events) _EventRow(event: e),
+            ],
+          ),
         ],
       ],
     );
@@ -187,17 +250,21 @@ class _TodayPanelState extends State<TodayPanel> {
       padding: const EdgeInsets.fromLTRB(18, 8, 18, 18),
       children: [
         const Text(
+          'Facultatif : relier Noxo à Home Assistant pour l\'agenda, la météo et '
+          'l\'IA du brief. Les tâches et projets restent dans Noxo. '
           'Adresse de ton Home Assistant et jeton d\'accès longue durée '
           '(profil utilisateur → Sécurité → Jetons d\'accès longue durée). '
           'Le jeton reste sur ce PC.',
-          style: TextStyle(color: _muted),
+          style: TextStyle(color: kPanelMuted),
         ),
         const SizedBox(height: 14),
         TextField(
           controller: _url,
           enabled: !_saving,
           decoration: const InputDecoration(
-              labelText: 'Adresse', hintText: 'https://ha.exemple.fr'),
+            labelText: 'Adresse',
+            hintText: 'https://ha.exemple.fr',
+          ),
         ),
         const SizedBox(height: 10),
         TextField(
@@ -213,7 +280,7 @@ class _TodayPanelState extends State<TodayPanel> {
         if (_error != null)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
-            child: Text(_error!, style: const TextStyle(color: Color(0xFFFF8F8F))),
+            child: Text(_error!, style: const TextStyle(color: kPanelDanger)),
           ),
         Align(
           alignment: Alignment.centerLeft,
@@ -223,54 +290,6 @@ class _TodayPanelState extends State<TodayPanel> {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _HeaderButton extends StatelessWidget {
-  const _HeaderButton({required this.label, required this.onTap});
-
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return TextButton(
-      onPressed: onTap,
-      style: TextButton.styleFrom(
-        foregroundColor: _accent,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        minimumSize: const Size(0, 36),
-      ),
-      child: Text(label),
-    );
-  }
-}
-
-class _Section extends StatelessWidget {
-  const _Section({required this.title, required this.children});
-
-  final String title;
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
-      decoration: BoxDecoration(color: _card, borderRadius: BorderRadius.circular(12)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: Text(title.toUpperCase(),
-                style: const TextStyle(
-                    color: _accent, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 1)),
-          ),
-          ...children,
-        ],
-      ),
     );
   }
 }
@@ -289,7 +308,7 @@ class _EventRow extends StatelessWidget {
         children: [
           SizedBox(
             width: 112,
-            child: Text(eventTime(event), style: const TextStyle(color: _muted)),
+            child: Text(eventTime(event), style: const TextStyle(color: kPanelMuted)),
           ),
           Expanded(child: Text(event.title)),
         ],

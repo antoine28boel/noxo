@@ -23,6 +23,8 @@ l'horloge (clic gauche ou droit) :
   du bas (au-dessus de la barre des tâches) ; Noxo retient sa place. Quand la
   souris approche, elle **se rétracte en un fin trait** et laisse passer les
   clics ; survoler le trait une demi-seconde la fait revenir.
+- **Ouvrir Noxo** (ou double-clic sur Noxo, clic sur l'île) : panneau
+  Aujourd'hui · Tâches · Projets
 - **Rappeler Noxo** : le fait revenir près de la souris (quitte le mode travail)
 - **Lancer au démarrage de Windows**
 - **Quitter**
@@ -46,6 +48,27 @@ l'horloge (clic gauche ou droit) :
 |---|---|---|
 | Change de place | toutes les 45 s à 2 min | toutes les 8 à 25 s |
 | Suit la fenêtre active | non | oui, le plus souvent |
+
+## Tâches et projets
+
+Stockés sur le PC, sans Home Assistant, utilisables hors ligne.
+
+- **Saisie en phrase** : « Appeler le garage demain 9h », « Sport chaque
+  lundi et jeudi 18h30 », « Loyer le 5 de chaque mois », « Rappeler Paul dans
+  2 heures », « Devis #maison vendredi » (`#` = projet). Noxo affiche ce qu'il
+  a compris avant l'ajout.
+- **Tâches** : en retard, aujourd'hui, à venir, un jour ; récurrence (jour,
+  semaine, jours choisis, mois) ; une occurrence manquée ne s'accumule pas.
+- **Projets** : étapes ordonnées, avancement en %, prochaine étape,
+  échéance ; Noxo signale une échéance proche ou un projet qui stagne
+  (7 jours sans avancer).
+- **Rappels** : à l'heure dite, Noxo vole vers la fenêtre active, tape à la
+  vitre et fait les cent pas, enveloppe au bec (point ambré sur l'île en mode
+  travail) jusqu'à « Fait », « Dans 15 min » ou « Vu ».
+- **Célébration** quand une tâche est cochée.
+- **Brief du matin** avec les tâches du jour et les alertes projets (même
+  sans Home Assistant) ; **bilan du soir** dès 19 h : fait, reste (bouton
+  « Glisser le reste à demain »), avancée des projets, demain.
 
 ## Développement
 

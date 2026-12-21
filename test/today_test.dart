@@ -5,7 +5,7 @@ import 'package:noxo/assistant/today.dart';
 
 void main() {
   group('discoverEntities', () {
-    test('finds calendars, to-do lists and the first usable weather', () {
+    test('finds calendars and the first usable weather', () {
       final found = discoverEntities([
         {
           'entity_id': 'calendar.famille',
@@ -29,7 +29,6 @@ void main() {
         'garbage',
       ]);
       expect(found.calendars, {'calendar.famille': 'Famille', 'calendar.travail': 'calendar.travail'});
-      expect(found.todos, {'todo.courses': 'Courses'});
       expect(found.weather!.condition, 'rainy');
       expect(weatherLabel(found.weather!), 'Pluie · 12 °C');
     });
@@ -82,25 +81,6 @@ void main() {
     });
   });
 
-  test('parseTodoItems keeps what is still to do', () {
-    final json = {
-      'changed_states': <Object>[],
-      'service_response': {
-        'todo.courses': {
-          'items': [
-            {'summary': 'Pain', 'uid': '1', 'status': 'needs_action'},
-            {'summary': 'Lait', 'uid': '2', 'status': 'completed'},
-            {'summary': ' Œufs ', 'uid': '3'},
-            {'summary': '  ', 'uid': '4'},
-          ],
-        },
-      },
-    };
-    expect(parseTodoItems(json, 'todo.courses'), ['Pain', 'Œufs']);
-    expect(parseTodoItems(json, 'todo.autre'), isEmpty);
-    expect(parseTodoItems('nope', 'todo.courses'), isEmpty);
-  });
-
   test('the offline cache round-trips', () {
     final data = TodayData(
       fetchedAt: DateTime.utc(2026, 11, 11, 7, 15).toLocal(),
@@ -114,7 +94,6 @@ void main() {
           calendar: 'Famille',
         ),
       ],
-      tasks: const ['Pain'],
     );
     final back = TodayData.fromJson(jsonDecode(jsonEncode(data.toJson())))!;
     expect(back.fetchedAt, data.fetchedAt);
@@ -122,7 +101,6 @@ void main() {
     expect(back.events.single.title, 'Dentiste');
     expect(back.events.single.start, data.events.single.start);
     expect(back.events.single.calendar, 'Famille');
-    expect(back.tasks, ['Pain']);
     expect(TodayData.fromJson({'fetchedAt': 'pas une date'}), isNull);
     expect(TodayData.fromJson('nope'), isNull);
   });
